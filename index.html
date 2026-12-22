@@ -625,7 +625,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                 <!-- Controles inferiores e indicación sutil -->
                 <div class="relative z-20 mt-5 flex flex-col items-center justify-center gap-2">
                     <button type="button" id="primaryToggleCardBtn" onclick="toggleCard3d()" class="inline-flex items-center gap-2 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-yellow-400 text-stone-950 font-extrabold text-xs sm:text-sm px-7 py-3 rounded-full shadow-xl shadow-black/40 transition transform active:scale-95">
-                        Abrir carta
+                        ❄ Abrir carta
                     </button>
                     <p class="text-[11px] text-emerald-200/70 tracking-wide">Haz clic en la tarjeta o en el botón para abrir y cerrar en 3D</p>
                 </div>
@@ -1127,7 +1127,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
 
             const btn = document.getElementById('primaryToggleCardBtn');
             if (btn) {
-                btn.innerHTML = appState.isOpen ? 'Cerrar carta' : 'Abrir carta';
+                btn.innerHTML = appState.isOpen ? 'Cerrar carta' : '❄ Abrir carta';
             }
 
             if (openingNow) {

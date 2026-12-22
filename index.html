@@ -1,0 +1,2516 @@
+<!DOCTYPE html>
+<html lang="es"><head><base href="https://1664850138-atari-embeds.googleusercontent.com/embeds/ce54a24f4a92db1444480df30308e955/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.es.RgGbPqkP4qc.O%2Fd%3D1%2Frs%3DAHpOoo-MKCVvOjBPfekWEswN0cuMQf1MmQ%2Fm%3D__features__" target="_blank">
+      <script>
+        (function() {
+          if (window.__atariInitRender) {
+            window.__atariInitRender(false);
+            return;
+          }
+          var isLiquid = false;
+          var guardsInstalled = false;
+          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
+          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
+          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
+          var XLINK_NS = 'http://www.w3.org/1999/xlink';
+          var origPreventDefault = Event.prototype.preventDefault;
+          var origStopPropagation = Event.prototype.stopPropagation;
+          var origStopImmediatePropagation =
+              Event.prototype.stopImmediatePropagation;
+          var origAddEventListener = EventTarget.prototype.addEventListener;
+          var origRemoveEventListener =
+              EventTarget.prototype.removeEventListener;
+          var origWindowStop = window.stop ? window.stop.bind(window) : null;
+          var origElementRemove = Element.prototype.remove;
+          var origGetAttribute = Element.prototype.getAttribute;
+          var origGetAttributeNS = Element.prototype.getAttributeNS;
+          var origHasAttribute = Element.prototype.hasAttribute;
+          var origHasAttributeNS = Element.prototype.hasAttributeNS;
+          var origSetAttribute = Element.prototype.setAttribute;
+          var origSetAttributeNS = Element.prototype.setAttributeNS;
+          var origSetAttributeNode = Element.prototype.setAttributeNode;
+          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
+          var origRemoveAttribute = Element.prototype.removeAttribute;
+          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
+          var origComposedPath = Event.prototype.composedPath;
+          var origCreateElement = Document.prototype.createElement;
+          var origCreateElementNS = Document.prototype.createElementNS;
+          var validatingEvents =
+              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+          var activeDeferredListeners = null;
+          var inProgrammaticClick = 0;
+
+          function isLinkElement(el) {
+            var tag = el && el.tagName && el.tagName.toLowerCase();
+            return tag === 'a' || tag === 'area';
+          }
+
+          function hasLinkHref(link) {
+            return origHasAttribute.call(link, 'href') ||
+                origHasAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns the href of an HTML or SVG link, which may only have the
+          // legacy xlink:href attribute.
+          function getLinkHref(link) {
+            return origGetAttribute.call(link, 'href') ||
+                origGetAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          function removeLinkHref(link) {
+            origRemoveAttribute.call(link, 'href');
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns whether the link downloads a file that the app created,
+          // which doesn't send data to other sites.
+          function isLocalDownloadLink(link, href) {
+            return origHasAttribute.call(link, 'download') &&
+                LOCAL_DOWNLOAD_URL_RE.test(href);
+          }
+
+          function isRefreshValue(val) {
+            return String(val || '').trim().toLowerCase() === 'refresh';
+          }
+
+          function purgeMetaRefresh(root) {
+            if (!root || !root.querySelectorAll) return;
+            var metas = root.querySelectorAll('meta[http-equiv]');
+            for (var i = 0; i < metas.length; i++) {
+              if (isRefreshValue(
+                  origGetAttribute.call(metas[i], 'http-equiv'))) {
+                origElementRemove.call(metas[i]);
+              }
+            }
+            var frames = root.querySelectorAll('iframe, frame, object, embed');
+            for (var j = 0; j < frames.length; j++) {
+              origElementRemove.call(frames[j]);
+            }
+          }
+
+          function getParentOrHost(node) {
+            if (!node) return null;
+            if (node.parentElement) return node.parentElement;
+            var parent = node.parentNode;
+            return parent && parent.host ? parent.host : null;
+          }
+
+          function findLinkFromNode(startNode, requireHref) {
+            var el = startNode;
+            while (el && el !== document) {
+              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
+                return el;
+              }
+              el = getParentOrHost(el);
+            }
+            return null;
+          }
+
+          function findLinkFromEvent(e) {
+            if (origComposedPath) {
+              try {
+                var path = origComposedPath.call(e);
+                for (var i = 0; i < path.length; i++) {
+                  var node = path[i];
+                  if (isLinkElement(node) && hasLinkHref(node)) {
+                    return node;
+                  }
+                }
+              } catch (err) {}
+            }
+            return findLinkFromNode(e.target, true);
+          }
+
+          // Keeps the app from opening popups, navigating its frame, and
+          // adding meta refresh tags. document.open() keeps the window, its
+          // prototypes, and the document, so these are installed once per
+          // frame rather than on every render.
+          function installNavigationGuards() {
+            try {
+              Object.defineProperty(window, 'open', {
+                value: function() {
+                  return null;
+                },
+                writable: false,
+                configurable: false
+              });
+            } catch (err) {
+              window.open = function() {
+                return null;
+              };
+            }
+            if (window.navigation && window.navigation.addEventListener) {
+              origAddEventListener.call(
+                  window.navigation, 'navigate', function(e) {
+                    if (!e.cancelable || e.destination.sameDocument) return;
+                    if (e.downloadRequest !== null &&
+                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
+                      return;
+                    }
+                    origPreventDefault.call(e);
+                  }, true);
+            }
+            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeWinDesc && iframeWinDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeDocDesc && iframeDocDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            Document.prototype.createElement = function(tagName, options) {
+              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
+                return origCreateElement.call(this, 'div', options);
+              }
+              return origCreateElement.apply(this, arguments);
+            };
+            if (origCreateElementNS) {
+              Document.prototype.createElementNS = function(ns, qName, opts) {
+                var local = String(qName || '').split(':').pop();
+                if (FORBIDDEN_TAG_RE.test(local)) {
+                  return origCreateElement.call(this, 'div');
+                }
+                return origCreateElementNS.apply(this, arguments);
+              };
+            }
+            var origClick = HTMLElement.prototype.click;
+            HTMLElement.prototype.click = function() {
+              var link = findLinkFromNode(this, true);
+              if (link) {
+                var clickHref = (getLinkHref(link) || '').trim();
+                if (!clickHref.startsWith('#') &&
+                    !isLocalDownloadLink(link, clickHref)) {
+                  return;
+                }
+              }
+              inProgrammaticClick++;
+              try {
+                return origClick.apply(this, arguments);
+              } finally {
+                inProgrammaticClick--;
+              }
+            };
+            function isMetaRefreshAttr(el, name, value) {
+              return el && el.tagName &&
+                  el.tagName.toLowerCase() === 'meta' &&
+                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
+                  isRefreshValue(value);
+            }
+            function validateIfActiveLink(el) {
+              if (!activeDeferredListeners || !isLinkElement(el) ||
+                  !hasLinkHref(el)) {
+                return;
+              }
+              var curHref = (getLinkHref(el) || '').trim();
+              if (!curHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    activeDeferredListeners.event, el, curHref,
+                    activeDeferredListeners.programmatic);
+              }
+            }
+            Element.prototype.setAttribute = function(name, value) {
+              if (isMetaRefreshAttr(this, name, value)) {
+                origElementRemove.call(this);
+                return;
+              }
+              var res = origSetAttribute.apply(this, arguments);
+              if (String(name || '').toLowerCase() === 'href') {
+                validateIfActiveLink(this);
+              }
+              return res;
+            };
+            if (origSetAttributeNS) {
+              Element.prototype.setAttributeNS = function(ns, name, value) {
+                var local = String(name || '');
+                if (local.includes(':')) local = local.split(':').pop();
+                if (isMetaRefreshAttr(this, local, value)) {
+                  origElementRemove.call(this);
+                  return;
+                }
+                var res = origSetAttributeNS.apply(this, arguments);
+                if (local.toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNode) {
+              Element.prototype.setAttributeNode = function(attr) {
+                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNode.apply(this, arguments);
+                if (attr && String(attr.name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNodeNS) {
+              Element.prototype.setAttributeNodeNS = function(attr) {
+                var name = attr && (attr.localName || attr.name);
+                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNodeNS.apply(this, arguments);
+                if (String(name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            function wrapHrefSetter(ctor) {
+              if (!ctor || !ctor.prototype) return;
+              var hrefDesc = Object.getOwnPropertyDescriptor(
+                  ctor.prototype, 'href');
+              if (hrefDesc && hrefDesc.set) {
+                Object.defineProperty(ctor.prototype, 'href', {
+                  get: hrefDesc.get,
+                  set: function(value) {
+                    hrefDesc.set.call(this, value);
+                    validateIfActiveLink(this);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            if (typeof HTMLAnchorElement !== 'undefined') {
+              wrapHrefSetter(HTMLAnchorElement);
+            }
+            if (typeof HTMLAreaElement !== 'undefined') {
+              wrapHrefSetter(HTMLAreaElement);
+            }
+            if (typeof HTMLMetaElement !== 'undefined') {
+              var desc = Object.getOwnPropertyDescriptor(
+                  HTMLMetaElement.prototype, 'httpEquiv');
+              if (desc && desc.set) {
+                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
+                  get: desc.get,
+                  set: function(value) {
+                    if (isRefreshValue(value)) {
+                      origElementRemove.call(this);
+                      return;
+                    }
+                    desc.set.call(this, value);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            Event.prototype.stopPropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopPropagation.apply(this, arguments);
+            };
+            Event.prototype.stopImmediatePropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopImmediatePropagation.apply(this, arguments);
+            };
+            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
+                Event.prototype, 'cancelBubble');
+            if (cancelBubbleDesc && cancelBubbleDesc.set) {
+              Object.defineProperty(Event.prototype, 'cancelBubble', {
+                get: cancelBubbleDesc.get,
+                set: function(val) {
+                  if (val && validatingEvents && validatingEvents.has(this)) {
+                    return;
+                  }
+                  cancelBubbleDesc.set.call(this, val);
+                },
+                configurable: true,
+                enumerable: true
+              });
+            }
+            function wrapAddEventListener(origFn) {
+              return function(type, listener, options) {
+                var res = origFn.apply(this, arguments);
+                if (activeDeferredListeners &&
+                    type === activeDeferredListeners.type) {
+                  origRemoveEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                  origAddEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                }
+                return res;
+              };
+            }
+            var origWinAdd = window.addEventListener || origAddEventListener;
+            EventTarget.prototype.addEventListener =
+                wrapAddEventListener(origAddEventListener);
+            if (typeof Window !== 'undefined' && Window.prototype) {
+              try {
+                Window.prototype.addEventListener =
+                    wrapAddEventListener(origWinAdd);
+              } catch (err) {}
+            }
+            try {
+              window.addEventListener = wrapAddEventListener(origWinAdd);
+            } catch (err) {}
+            function observeMutations(target) {
+              if (!target || typeof MutationObserver === 'undefined') return;
+              new MutationObserver(function(mutations) {
+                if (activeDeferredListeners) {
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes' &&
+                        isLinkElement(m.target) &&
+                        hasLinkHref(m.target)) {
+                      var mHref = (getLinkHref(m.target) || '').trim();
+                      if (!mHref.startsWith('#')) {
+                        handleLiquidExternalLink(
+                            activeDeferredListeners.event, m.target, mHref,
+                            activeDeferredListeners.programmatic);
+                      }
+                    }
+                  }
+                }
+                purgeMetaRefresh(target);
+              }).observe(target, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['http-equiv', 'href']
+              });
+            }
+            observeMutations(document);
+            if (Element.prototype.attachShadow) {
+              var origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function() {
+                var sr = origAttachShadow.apply(this, arguments);
+                observeMutations(sr);
+                return sr;
+              };
+            }
+          }
+
+          // Returns the URL of an absolute or protocol-relative href, or null.
+          function parseAbsoluteUrl(href) {
+            var candidate =
+                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
+            try {
+              return new URL(candidate);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          // Opens the link in a new tab through the Google redirector, which
+          // warns users before they leave for another site.
+          function routeThroughRedirector(link, url) {
+            var redirectUrl = url.href;
+            if (url.origin !== 'https://www.google.com' ||
+                url.pathname !== '/url' ||
+                !url.searchParams.has('q')) {
+              redirectUrl = 'https://www.google.com/url?q=' +
+                  encodeURIComponent(url.href);
+            }
+            origSetAttribute.call(link, 'href', redirectUrl);
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+            origSetAttribute.call(link, 'target', '_blank');
+            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
+          }
+
+          // Lets Liquid App links open web pages only through the redirector,
+          // and blocks links with other protocols, such as javascript:.
+          // Context menu events rewrite or remove the link attribute so that
+          // "Open link in new tab" also goes through the redirector or is
+          // disabled.
+          function handleLiquidExternalLink(e, link, href, programmatic) {
+            if (isLocalDownloadLink(link, href)) return;
+            if (programmatic || inProgrammaticClick > 0) {
+              removeLinkHref(link);
+              origPreventDefault.call(e);
+              origStopPropagation.call(e);
+              return;
+            }
+            var url = parseAbsoluteUrl(href);
+            var protocol = url ? url.protocol : '';
+            if (protocol === 'http:' || protocol === 'https:') {
+              routeThroughRedirector(link, url);
+            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
+              if (e.type === 'contextmenu') {
+                removeLinkHref(link);
+              } else {
+                origPreventDefault.call(e);
+                origStopPropagation.call(e);
+              }
+            }
+          }
+
+          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
+            if (validatingEvents) {
+              validatingEvents.add(e);
+            }
+            var state = {
+              type: e.type,
+              fn: onBubble,
+              event: e,
+              programmatic: programmatic
+            };
+            activeDeferredListeners = state;
+            function checkTarget(ev) {
+              var targetLink = anchor || findLinkFromEvent(ev);
+              if (!targetLink || !hasLinkHref(targetLink)) return;
+              var latestHref = (getLinkHref(targetLink) || '').trim();
+              if (!latestHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    ev, targetLink, latestHref, programmatic);
+              }
+            }
+            Promise.resolve().then(function() {
+              checkTarget(e);
+              if (activeDeferredListeners === state) {
+                activeDeferredListeners = null;
+              }
+            });
+            function onBubble(ev) {
+              origRemoveEventListener.call(window, ev.type, onBubble, false);
+              checkTarget(ev);
+            }
+            origAddEventListener.call(window, e.type, onBubble, false);
+          }
+
+          function handleLinkClick(e) {
+            var programmatic = inProgrammaticClick > 0;
+            // Find the nearest ancestor link (handles nested icons, spans,
+            // svgs, and shadow DOM).
+            var anchor = findLinkFromEvent(e);
+            if (!anchor) {
+              if (isLiquid) {
+                validateLiquidLinkAfterBubble(e, null, programmatic);
+              }
+              return;
+            }
+
+            if (isLiquid) {
+              validateLiquidLinkAfterBubble(e, anchor, programmatic);
+            }
+            var href = (getLinkHref(anchor) || '').trim();
+            if (!href.startsWith('#')) {
+              if (isLiquid) {
+                handleLiquidExternalLink(e, anchor, href, programmatic);
+              }
+              return;
+            }
+            if (e.type === 'contextmenu') return;
+
+            // Prevent default <base target="_blank"> navigation to a new blank tab.
+            origPreventDefault.call(e);
+            if (!isLiquid) {
+              origStopPropagation.call(e);
+            }
+
+            // Handle empty anchor or top anchor.
+            if (href === '#' || href === '#top') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+
+            // Resolve target element by id, falling back to legacy name attribute.
+            var targetId = href.slice(1);
+            try {
+              targetId = decodeURIComponent(targetId);
+            } catch (err) {}
+
+            var targetEl = document.getElementById(targetId);
+            if (!targetEl) {
+              try {
+                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
+                targetEl = document.querySelector('[name="' + escaped + '"]');
+              } catch (err) {}
+            }
+
+            // Smoothly scroll to the target within the embed and update URL hash history.
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (window.history && window.history.pushState) {
+                window.history.pushState(null, '', href);
+              }
+            }
+          }
+
+          function initRender(nextIsLiquid) {
+            isLiquid = isLiquid || !!nextIsLiquid;
+            if (isLiquid) {
+              if (!guardsInstalled) {
+                guardsInstalled = true;
+                installNavigationGuards();
+              } else {
+                try {
+                  window.addEventListener =
+                      EventTarget.prototype.addEventListener;
+                } catch (err) {}
+              }
+              // document.open() removes the window's listeners, so this is
+              // added on every render.
+              origAddEventListener.call(window, 'beforeunload', function(e) {
+                origPreventDefault.call(e);
+                if (origWindowStop) {
+                  origWindowStop();
+                }
+              }, true);
+              purgeMetaRefresh(document);
+            }
+            // Listen during capturing phase to preempt <base target="_blank">.
+            origAddEventListener.call(
+                document, 'click', handleLinkClick, true);
+            if (isLiquid) {
+              origAddEventListener.call(
+                  document, 'auxclick', handleLinkClick, true);
+              origAddEventListener.call(
+                  document, 'contextmenu', handleLinkClick, true);
+            }
+          }
+
+          try {
+            Object.defineProperty(window, '__atariInitRender', {
+              value: initRender,
+              writable: false,
+              configurable: false
+            });
+          } catch (err) {
+            window.__atariInitRender = initRender;
+          }
+          initRender(false);
+        })();
+      </script>
+    
+
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estudio de Postales Interactivas 3D — División Occidente</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Caveat, Pacifico, Cormorant Garamond, Playfair Display y Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&amp;family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&amp;family=Pacifico&amp;family=Playfair+Display:ital,wght@0,600;0,700;1,400&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --terracotta: #b24c10;
+            --cream-inside: #fbf7f0;
+            --forest-deep: #092214;
+        }
+        body {
+            font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        }
+
+        /* Escenario nocturno verde bosque profundo con destellos dorados sutiles */
+        .forest-night-stage {
+            background-color: #082013;
+            background-image:
+                radial-gradient(circle at 20% 22%, rgba(251, 191, 36, 0.14) 0%, transparent 32%),
+                radial-gradient(circle at 82% 18%, rgba(245, 158, 11, 0.12) 0%, transparent 30%),
+                radial-gradient(circle at 50% 50%, #113a23 0%, #092214 64%, #05150c 100%);
+        }
+
+        .ambient-gold-dots {
+            background-image:
+                radial-gradient(rgba(253, 224, 71, 0.45) 1.2px, transparent 1.2px),
+                radial-gradient(rgba(245, 158, 11, 0.32) 1px, transparent 1px);
+            background-size: 56px 56px, 38px 38px;
+            background-position: 0 0, 19px 23px;
+        }
+
+        /* Textura táctil de papel algodón / acuarela */
+        .paper-cotton {
+            background-color: #fcfaf5;
+            background-image:
+                radial-gradient(rgba(197, 155, 39, 0.07) 1px, transparent 0),
+                radial-gradient(rgba(130, 95, 45, 0.04) 1px, transparent 0);
+            background-size: 22px 22px;
+            background-position: 0 0, 11px 11px;
+        }
+
+        /* Franjas verticales alternadas rojo carmesí y burdeos (#8f1117 / #790b10) */
+        .crimson-stripes {
+            background: repeating-linear-gradient(
+                90deg,
+                #8f1117 0px,
+                #8f1117 22px,
+                #790b10 22px,
+                #790b10 44px
+            );
+        }
+
+        /* Sobre verde bosque profundo */
+        .forest-envelope-surface {
+            background:
+                radial-gradient(circle at 50% 24%, rgba(255, 255, 255, 0.08), transparent 62%),
+                linear-gradient(160deg, #164a2c 0%, #0e331d 58%, #082112 100%);
+        }
+
+        /* Escenario CSS 3D Realista */
+        .stage-3d {
+            perspective: 1800px;
+            -webkit-perspective: 1800px;
+        }
+
+        .card-3d-shell {
+            position: relative;
+            width: 100%;
+            max-width: 465px;
+            min-height: 625px;
+            margin: 0 auto;
+            transform-style: preserve-3d;
+            -webkit-transform-style: preserve-3d;
+            transition: transform 0.95s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* En pantallas amplias, cuando se abre como libro lateral se centra suavemente el pliegue */
+        @media (min-width: 960px) {
+            .card-3d-shell.is-open.mode-book {
+                transform: translateX(26%);
+            }
+        }
+
+        /* Pliego interior revelado (#fbf7f0) */
+        .card-inside-panel {
+            position: relative;
+            width: 100%;
+            min-height: 625px;
+            background-color: #fbf7f0;
+            border-radius: 18px;
+            box-shadow:
+                0 30px 70px -12px rgba(0, 0, 0, 0.62),
+                0 12px 26px -6px rgba(0, 0, 0, 0.4),
+                inset 0 0 0 1px rgba(255, 255, 255, 0.75);
+            z-index: 1;
+            overflow: hidden;
+        }
+
+        /* Tapa frontal abrible en 3D */
+        .card-cover-hinge {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 18px;
+            transform-style: preserve-3d;
+            -webkit-transform-style: preserve-3d;
+            transition: transform 1.05s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.9s ease, opacity 0.55s ease;
+            z-index: 10;
+            cursor: pointer;
+            box-shadow:
+                0 32px 70px -12px rgba(0, 0, 0, 0.68),
+                0 12px 28px -6px rgba(0, 0, 0, 0.45);
+        }
+
+        /* Modo Libro / Díptico lateral (rotateY -162deg) */
+        .card-3d-shell.mode-book .card-cover-hinge {
+            transform-origin: left center;
+        }
+        .card-3d-shell.is-open.mode-book .card-cover-hinge {
+            transform: rotateY(-162deg);
+            box-shadow: -22px 25px 48px -14px rgba(0, 0, 0, 0.5);
+        }
+
+        /* En pantallas móviles el díptico abierto despeja la lectura al 100% */
+        @media (max-width: 959px) {
+            .card-3d-shell.is-open.mode-book .card-cover-hinge {
+                transform: rotateY(-174deg);
+                opacity: 0;
+                pointer-events: none;
+            }
+        }
+
+        /* Modo Sobre con solapa hacia arriba (rotateX 165deg) */
+        .card-3d-shell.mode-envelope .card-cover-hinge {
+            transform-origin: top center;
+        }
+        .card-3d-shell.is-open.mode-envelope .card-cover-hinge {
+            transform: rotateX(165deg) translateY(-10px);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .card-face-front {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 18px;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+            overflow: hidden;
+        }
+
+        .card-face-back {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border-radius: 18px;
+            backface-visibility: hidden;
+            -webkit-backface-visibility: hidden;
+            transform: rotateY(180deg);
+            overflow: hidden;
+            background-color: #f6f0e4;
+            box-shadow: inset -20px 0 30px -14px rgba(0, 0, 0, 0.22);
+        }
+
+        /* Sombra realista del pliegue izquierdo */
+        .spine-crease-shadow {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 24px;
+            background: linear-gradient(90deg, rgba(60, 35, 15, 0.14) 0%, rgba(60, 35, 15, 0.03) 60%, transparent 100%);
+            pointer-events: none;
+            z-index: 4;
+        }
+
+        /* Sello de Lacre 3D con relieve */
+        .wax-seal-3d {
+            box-shadow:
+                0 12px 24px rgba(0, 0, 0, 0.42),
+                0 3px 8px rgba(0, 0, 0, 0.3),
+                inset 0 2px 5px rgba(255, 255, 255, 0.35),
+                inset 0 -5px 8px rgba(0, 0, 0, 0.42);
+            transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        .wax-seal-3d:hover {
+            transform: scale(1.07) translateY(-2px);
+        }
+
+        /* Partículas doradas festivas al abrir */
+        @keyframes goldSparkleRise {
+            0% { transform: translateY(12px) scale(0.3); opacity: 0; }
+            30% { opacity: 1; }
+            100% { transform: translateY(-90px) scale(1.2); opacity: 0; }
+        }
+        .sparkle-particle {
+            position: absolute;
+            border-radius: 9999px;
+            pointer-events: none;
+            animation: goldSparkleRise 1.5s ease-out forwards;
+        }
+
+        /* Buffer invisible para copiar tabla HTML enriquecida hacia Gmail */
+        #gmailRichBuffer {
+            position: fixed;
+            left: -9999px;
+            top: 0;
+            opacity: 0;
+            pointer-events: none;
+            background: #ffffff;
+        }
+    </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.inset-3{inset:0.75rem}.inset-4{inset:1rem}.bottom-5{bottom:1.25rem}.right-5{right:1.25rem}.top-0{top:0px}.-bottom-12{bottom:-3rem}.-left-10{left:-2.5rem}.-right-10{right:-2.5rem}.-top-10{top:-2.5rem}.bottom-2{bottom:0.5rem}.left-3{left:0.75rem}.right-4{right:1rem}.top-2{top:0.5rem}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.col-span-5{grid-column:span 5 / span 5}.col-span-7{grid-column:span 7 / span 7}.mx-auto{margin-left:auto;margin-right:auto}.my-auto{margin-top:auto;margin-bottom:auto}.my-3{margin-top:0.75rem;margin-bottom:0.75rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-2\.5{margin-bottom:0.625rem}.mb-4{margin-bottom:1rem}.ml-auto{margin-left:auto}.mt-0\.5{margin-top:0.125rem}.mt-5{margin-top:1.25rem}.mb-0\.5{margin-bottom:0.125rem}.mb-3{margin-bottom:0.75rem}.mb-3\.5{margin-bottom:0.875rem}.mt-2\.5{margin-top:0.625rem}.mt-6{margin-top:1.5rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-14{height:3.5rem}.h-7{height:1.75rem}.h-12{height:3rem}.h-2{height:0.5rem}.h-36{height:9rem}.h-40{height:10rem}.h-48{height:12rem}.h-52{height:13rem}.h-auto{height:auto}.h-full{height:100%}.max-h-60{max-height:15rem}.max-h-\[calc\(100vh-185px\)\]{max-height:calc(100vh - 185px)}.min-h-\[740px\]{min-height:740px}.min-h-screen{min-height:100vh}.min-h-\[625px\]{min-height:625px}.w-10{width:2.5rem}.w-12{width:3rem}.w-7{width:1.75rem}.w-full{width:100%}.w-11{width:2.75rem}.w-14{width:3.5rem}.w-36{width:9rem}.w-44{width:11rem}.w-48{width:12rem}.w-52{width:13rem}.min-w-\[175px\]{min-width:175px}.max-w-\[145px\]{max-width:145px}.max-w-\[1460px\]{max-width:1460px}.max-w-md{max-width:28rem}.flex-1{flex:1 1 0%}.flex-shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.translate-y-28{--tw-translate-y:7rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-3\.5{gap:0.875rem}.gap-6{gap:1.5rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-stone-100 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(245 245 244 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-xl{border-radius:0.75rem}.rounded-lg{border-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-300\/25{border-color:rgb(252 211 77 / 0.25)}.border-amber-300\/30{border-color:rgb(252 211 77 / 0.3)}.border-amber-300\/80{border-color:rgb(252 211 77 / 0.8)}.border-amber-400\/25{border-color:rgb(251 191 36 / 0.25)}.border-amber-400\/30{border-color:rgb(251 191 36 / 0.3)}.border-amber-400\/50{border-color:rgb(251 191 36 / 0.5)}.border-amber-400\/60{border-color:rgb(251 191 36 / 0.6)}.border-amber-500{--tw-border-opacity:1;border-color:rgb(245 158 11 / var(--tw-border-opacity, 1))}.border-amber-500\/25{border-color:rgb(245 158 11 / 0.25)}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-950{--tw-border-opacity:1;border-color:rgb(2 44 34 / var(--tw-border-opacity, 1))}.border-red-950{--tw-border-opacity:1;border-color:rgb(69 10 10 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-stone-200\/90{border-color:rgb(231 229 228 / 0.9)}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.border-stone-600{--tw-border-opacity:1;border-color:rgb(87 83 78 / var(--tw-border-opacity, 1))}.border-stone-800{--tw-border-opacity:1;border-color:rgb(41 37 36 / var(--tw-border-opacity, 1))}.border-white\/30{border-color:rgb(255 255 255 / 0.3)}.border-\[\#b24c10\]\/40{border-color:rgb(178 76 16 / 0.4)}.border-\[\#e5dac9\]{--tw-border-opacity:1;border-color:rgb(229 218 201 / var(--tw-border-opacity, 1))}.border-amber-200\/90{border-color:rgb(253 230 138 / 0.9)}.border-amber-300\/70{border-color:rgb(252 211 77 / 0.7)}.border-amber-800\/20{border-color:rgb(146 64 14 / 0.2)}.bg-amber-200\/80{background-color:rgb(253 230 138 / 0.8)}.bg-amber-400\/15{background-color:rgb(251 191 36 / 0.15)}.bg-amber-400\/20{background-color:rgb(251 191 36 / 0.2)}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-amber-50\/50{background-color:rgb(255 251 235 / 0.5)}.bg-amber-50\/70{background-color:rgb(255 251 235 / 0.7)}.bg-amber-50\/80{background-color:rgb(255 251 235 / 0.8)}.bg-black\/35{background-color:rgb(0 0 0 / 0.35)}.bg-black\/45{background-color:rgb(0 0 0 / 0.45)}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-red-800{--tw-bg-opacity:1;background-color:rgb(153 27 27 / var(--tw-bg-opacity, 1))}.bg-rose-100{--tw-bg-opacity:1;background-color:rgb(255 228 230 / var(--tw-bg-opacity, 1))}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-stone-900{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.bg-stone-950{--tw-bg-opacity:1;background-color:rgb(12 10 9 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/10{background-color:rgb(255 255 255 / 0.1)}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-\[\#efe6d8\]{--tw-bg-opacity:1;background-color:rgb(239 230 216 / var(--tw-bg-opacity, 1))}.bg-\[\#fbf7f0\]{--tw-bg-opacity:1;background-color:rgb(251 247 240 / var(--tw-bg-opacity, 1))}.bg-amber-100\/80{background-color:rgb(254 243 199 / 0.8)}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-amber-400{--tw-gradient-from:#fbbf24 var(--tw-gradient-from-position);--tw-gradient-to:rgb(251 191 36 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-700{--tw-gradient-from:#047857 var(--tw-gradient-from-position);--tw-gradient-to:rgb(4 120 87 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-red-800{--tw-gradient-from:#991b1b var(--tw-gradient-from-position);--tw-gradient-to:rgb(153 27 27 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-700{--tw-gradient-from:#b45309 var(--tw-gradient-from-position);--tw-gradient-to:rgb(180 83 9 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-emerald-900{--tw-gradient-to:rgb(6 78 59 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #064e3b var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-yellow-400{--tw-gradient-to:rgb(250 204 21 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #facc15 var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-yellow-600{--tw-gradient-to:rgb(202 138 4 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #ca8a04 var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-amber-500{--tw-gradient-to:#f59e0b var(--tw-gradient-to-position)}.to-rose-700{--tw-gradient-to:#be123c var(--tw-gradient-to-position)}.to-stone-900{--tw-gradient-to:#1c1917 var(--tw-gradient-to-position)}.to-amber-700{--tw-gradient-to:#b45309 var(--tw-gradient-to-position)}.p-1\.5{padding:0.375rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-7{padding:1.75rem}.p-8{padding:2rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-7{padding-left:1.75rem;padding-right:1.75rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.pr-1{padding-right:0.25rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-\[8px\]{font-size:8px}.text-\[9px\]{font-size:9px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-2xl{font-size:1.5rem;line-height:2rem}.text-5xl{font-size:3rem;line-height:1}.text-\[10\.5px\]{font-size:10.5px}.text-\[15px\]{font-size:15px}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.italic{font-style:italic}.leading-relaxed{line-height:1.625}.leading-\[0\.95\]{line-height:0.95}.leading-\[1\.72\]{line-height:1.72}.tracking-\[0\.22em\]{letter-spacing:0.22em}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.tracking-\[0\.16em\]{letter-spacing:0.16em}.tracking-\[0\.24em\]{letter-spacing:0.24em}.tracking-\[0\.25em\]{letter-spacing:0.25em}.tracking-\[0\.26em\]{letter-spacing:0.26em}.tracking-wide{letter-spacing:0.025em}.text-amber-200{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.text-amber-200\/90{color:rgb(253 230 138 / 0.9)}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-900\/80{color:rgb(120 53 15 / 0.8)}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-200\/80{color:rgb(167 243 208 / 0.8)}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-rose-900{--tw-text-opacity:1;color:rgb(136 19 55 / var(--tw-text-opacity, 1))}.text-stone-100{--tw-text-opacity:1;color:rgb(245 245 244 / var(--tw-text-opacity, 1))}.text-stone-200{--tw-text-opacity:1;color:rgb(231 229 228 / var(--tw-text-opacity, 1))}.text-stone-400{--tw-text-opacity:1;color:rgb(168 162 158 / var(--tw-text-opacity, 1))}.text-stone-50{--tw-text-opacity:1;color:rgb(250 250 249 / var(--tw-text-opacity, 1))}.text-stone-500{--tw-text-opacity:1;color:rgb(120 113 108 / var(--tw-text-opacity, 1))}.text-stone-600{--tw-text-opacity:1;color:rgb(87 83 78 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-stone-800{--tw-text-opacity:1;color:rgb(41 37 36 / var(--tw-text-opacity, 1))}.text-stone-900{--tw-text-opacity:1;color:rgb(28 25 23 / var(--tw-text-opacity, 1))}.text-stone-950{--tw-text-opacity:1;color:rgb(12 10 9 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-\[\#b24c10\]{--tw-text-opacity:1;color:rgb(178 76 16 / var(--tw-text-opacity, 1))}.text-amber-800\/80{color:rgb(146 64 14 / 0.8)}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.opacity-0{opacity:0}.opacity-45{opacity:0.45}.opacity-85{opacity:0.85}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-inner{--tw-shadow:inset 0 2px 4px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:inset 0 2px 4px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-amber-500\/20{--tw-shadow-color:rgb(245 158 11 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-black\/40{--tw-shadow-color:rgb(0 0 0 / 0.4);--tw-shadow:var(--tw-shadow-colored)}.drop-shadow-sm{--tw-drop-shadow:drop-shadow(0 1px 1px rgb(0 0 0 / 0.05));filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.selection\:bg-amber-200 *::selection{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.selection\:text-amber-950 *::selection{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.selection\:bg-amber-200::selection{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.selection\:text-amber-950::selection{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.hover\:border-emerald-600:hover{--tw-border-opacity:1;border-color:rgb(5 150 105 / var(--tw-border-opacity, 1))}.hover\:border-red-400:hover{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.hover\:bg-amber-100:hover{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-500:hover{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-100:hover{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-200:hover{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-700:hover{--tw-bg-opacity:1;background-color:rgb(68 64 60 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-800:hover{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.hover\:bg-white\/20:hover{background-color:rgb(255 255 255 / 0.2)}.hover\:bg-white\/25:hover{background-color:rgb(255 255 255 / 0.25)}.hover\:bg-\[\#e5d8c3\]:hover{--tw-bg-opacity:1;background-color:rgb(229 216 195 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-50:hover{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.hover\:from-amber-300:hover{--tw-gradient-from:#fcd34d var(--tw-gradient-from-position);--tw-gradient-to:rgb(252 211 77 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:from-red-900:hover{--tw-gradient-from:#7f1d1d var(--tw-gradient-from-position);--tw-gradient-to:rgb(127 29 29 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:to-rose-800:hover{--tw-gradient-to:#9f1239 var(--tw-gradient-to-position)}.hover\:to-yellow-400:hover{--tw-gradient-to:#facc15 var(--tw-gradient-to-position)}.hover\:text-amber-950:hover{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.hover\:text-black:hover{--tw-text-opacity:1;color:rgb(0 0 0 / var(--tw-text-opacity, 1))}.hover\:text-stone-900:hover{--tw-text-opacity:1;color:rgb(28 25 23 / var(--tw-text-opacity, 1))}.hover\:text-stone-950:hover{--tw-text-opacity:1;color:rgb(12 10 9 / var(--tw-text-opacity, 1))}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-amber-500:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(245 158 11 / var(--tw-ring-opacity, 1))}.active\:scale-95:active{--tw-scale-x:.95;--tw-scale-y:.95;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@media (min-width: 640px){.sm\:w-52{width:13rem}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:p-9{padding:2.25rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:px-8{padding-left:2rem;padding-right:2rem}.sm\:px-3{padding-left:0.75rem;padding-right:0.75rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-\[13px\]{font-size:13px}.sm\:text-\[16px\]{font-size:16px}.sm\:text-\[30px\]{font-size:30px}.sm\:text-\[58px\]{font-size:58px}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}@media (min-width: 768px){.md\:inline-block{display:inline-block}}@media (min-width: 1024px){.lg\:col-span-5{grid-column:span 5 / span 5}.lg\:col-span-7{grid-column:span 7 / span 7}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:overflow-y-auto{overflow-y:auto}}</style></head>
+<body class="bg-stone-100 text-stone-800 min-h-screen flex flex-col selection:bg-amber-200 selection:text-amber-950">
+
+    <!-- NOTIFICACIÓN FLOTANTE (Sin usar alert/confirm) -->
+    <div id="toastBanner" class="fixed bottom-5 right-5 z-50 transform translate-y-28 opacity-0 transition-all duration-300 pointer-events-none max-w-md">
+        <div class="bg-stone-950 text-stone-50 px-5 py-3.5 rounded-2xl shadow-2xl border border-amber-400/50 flex items-start gap-3">
+            <span id="toastIcon" class="text-xl mt-0.5">✨</span>
+            <div>
+                <p id="toastTitle" class="font-bold text-sm text-amber-300">Listo</p>
+                <p id="toastDesc" class="text-xs text-stone-200 mt-0.5 leading-relaxed"></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BARRA SUPERIOR DEL ESTUDIO (Se oculta automáticamente en Modo Regalo) -->
+    <!-- ===================================================================== -->
+    <header id="studioTopBar" class="bg-stone-950 text-stone-100 border-b border-amber-500/25 sticky top-0 z-30 shadow-lg">
+        <div class="max-w-[1460px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-900 to-stone-900 border border-amber-400/50 flex items-center justify-center text-lg shadow-inner">
+                    ✉️
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">Estudio de Postales Interactivas 3D — División Occidente</h1>
+                        <span class="hidden md:inline-block text-[10px] font-bold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">GitHub Pages + Gmail</span>
+                    </div>
+                    <p class="text-[11px] text-stone-400">Diseña la tapa, importa destinatarios CSV con saludo por género y descarga tu <code class="text-amber-300">index.html</code></p>
+                </div>
+            </div>
+
+            <!-- Botones Destacados: Probar Modo Regalo + Descargar index.html -->
+            <div class="flex flex-wrap items-center gap-2.5">
+                <button type="button" onclick="togglePreviewGiftOverlay(true)" class="inline-flex items-center gap-1.5 bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-600 font-semibold text-xs px-3.5 py-2.5 rounded-xl transition active:scale-95">
+                    <span>👁</span>
+                    <span>Probar Modo Regalo</span>
+                </button>
+                <button type="button" onclick="downloadStandaloneIndexHtml()" class="inline-flex items-center gap-2 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-yellow-400 text-stone-950 font-extrabold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/20 transition transform active:scale-95">
+                    <span>⬇</span>
+                    <span>Descargar index.html (GitHub Pages)</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- CONTENEDOR PRINCIPAL: IZQUIERDA EDITOR / DERECHA ESCENARIO 3D         -->
+    <!-- ===================================================================== -->
+    <main id="mainWorkspace" class="flex-1 max-w-[1460px] w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+        <!-- ================================================================= -->
+        <!-- PANEL EDITOR IZQUIERDO (4 PESTAÑAS)                               -->
+        <!-- ================================================================= -->
+        <aside id="editorSidebar" class="lg:col-span-5 bg-white rounded-3xl shadow-md border border-stone-200/90 overflow-hidden">
+            <!-- Navegación de 4 pestañas -->
+            <div class="grid grid-cols-4 bg-stone-100 p-1.5 gap-1 border-b border-stone-200">
+                <button type="button" id="tabBtn_cover" onclick="switchEditorTab('cover')" class="py-2.5 px-2 rounded-2xl text-xs font-bold bg-white text-stone-900 shadow-sm transition text-center">
+                    🎨 1. Tapa
+                </button>
+                <button type="button" id="tabBtn_message" onclick="switchEditorTab('message')" class="py-2.5 px-2 rounded-2xl text-xs font-semibold text-stone-600 hover:text-stone-900 transition text-center">
+                    ✍️ 2. Mensaje
+                </button>
+                <button type="button" id="tabBtn_csv" onclick="switchEditorTab('csv')" class="py-2.5 px-2 rounded-2xl text-xs font-semibold text-stone-600 hover:text-stone-900 transition text-center">
+                    👥 3. CSV (<span id="csvTabCounter">5</span>)
+                </button>
+                <button type="button" id="tabBtn_gmail" onclick="switchEditorTab('gmail')" class="py-2.5 px-2 rounded-2xl text-xs font-semibold text-stone-600 hover:text-stone-900 transition text-center">
+                    🚀 4. Gmail
+                </button>
+            </div>
+
+            <div class="p-5 space-y-5 max-h-[calc(100vh-185px)] lg:overflow-y-auto">
+
+                <!-- --------------------------------------------------------- -->
+                <!-- PESTAÑA 1: TAPA Y EFECTO 3D                               -->
+                <!-- --------------------------------------------------------- -->
+                <div id="tabPanel_cover" class="space-y-5">
+                    <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-2.5">Elige uno de los 3 Diseños Artísticos de Tapa</label>
+                        <div class="space-y-2.5">
+                            <!-- Diseño A: Pino Dorado & Acuarela -->
+                            <button type="button" id="designBtn_watercolor" onclick="selectCoverDesign('watercolor')" class="w-full flex items-center gap-3.5 p-3 rounded-2xl border-2 border-amber-500 bg-amber-50/50 text-left transition">
+                                <div class="w-12 h-14 rounded-xl paper-cotton border border-amber-300 flex flex-col items-center justify-center flex-shrink-0 shadow-inner">
+                                    <span class="text-base">🎄</span>
+                                    <span class="text-[9px] font-bold text-amber-800">Oro</span>
+                                </div>
+                                <div class="flex-1">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Pino Dorado &amp; Acuarela</span>
+                                        <span class="text-[10px] font-bold bg-amber-200/80 text-amber-950 px-2 py-0.5 rounded-full">Arte 1</span>
+                                    </div>
+                                    <p class="text-[11px] text-stone-500 mt-0.5">Papel algodón crema, polvo dorado, letra manuscrita <em>Caveat</em> y pino en cinta dorada continua.</p>
+                                </div>
+                            </button>
+
+                            <!-- Diseño B: Rayas Carmesí Merry & Bright -->
+                            <button type="button" id="designBtn_crimson" onclick="selectCoverDesign('crimson')" class="w-full flex items-center gap-3.5 p-3 rounded-2xl border border-stone-200 hover:border-red-400 bg-white text-left transition">
+                                <div class="w-12 h-14 rounded-xl crimson-stripes border border-red-950 flex flex-col items-center justify-center flex-shrink-0 text-white shadow-inner">
+                                    <span class="text-sm">🌲</span>
+                                    <span class="text-[8px] font-semibold">26•27</span>
+                                </div>
+                                <div class="flex-1">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Rayas Carmesí Merry &amp; Bright</span>
+                                        <span class="text-[10px] font-bold bg-rose-100 text-rose-900 px-2 py-0.5 rounded-full">Arte 2</span>
+                                    </div>
+                                    <p class="text-[11px] text-stone-500 mt-0.5">Franjas carmesí y burdeos, pino blanco nórdico, cursiva <em>Pacifico</em> y óvalo dibujado a mano.</p>
+                                </div>
+                            </button>
+
+                            <!-- Diseño C: Sobre Real Bosque & Lacre DO -->
+                            <button type="button" id="designBtn_forest" onclick="selectCoverDesign('forest')" class="w-full flex items-center gap-3.5 p-3 rounded-2xl border border-stone-200 hover:border-emerald-600 bg-white text-left transition">
+                                <div class="w-12 h-14 rounded-xl forest-envelope-surface border border-emerald-950 flex flex-col items-center justify-center flex-shrink-0 text-amber-300 shadow-inner">
+                                    <span class="text-xs font-serif font-bold bg-red-800 text-amber-200 px-1.5 py-0.5 rounded-full border border-amber-400/60">DO</span>
+                                </div>
+                                <div class="flex-1">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Sobre Real Bosque &amp; Lacre "DO"</span>
+                                        <span class="text-[10px] font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full">Arte 3</span>
+                                    </div>
+                                    <p class="text-[11px] text-stone-500 mt-0.5">Sobre verde bosque con solapa triangular superior y sello de lacre rojo/dorado con iniciales <strong>DO</strong>.</p>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Selector de Efecto 3D de Apertura -->
+                    <div class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200">
+                        <label class="block text-xs font-bold text-stone-700 mb-2">Cinematografía / Efecto 3D al Abrir la Carta</label>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button type="button" id="hingeBtn_book" onclick="setHingeMode('book')" class="py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-amber-500 bg-amber-50 text-stone-900 transition">
+                                📖 Libro Lateral (-162° Y)
+                            </button>
+                            <button type="button" id="hingeBtn_envelope" onclick="setHingeMode('envelope')" class="py-2.5 px-3 rounded-xl text-xs font-semibold border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition">
+                                ✉️ Sobre Superior (165° X)
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Campos Editables de la Portada -->
+                    <div class="p-4 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
+                        <p class="text-xs font-bold uppercase tracking-wider text-stone-500">Textos Editables de la Tapa</p>
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Título Principal de Portada</label>
+                            <input type="text" id="inputCoverTitle" value="Feliz navidad" oninput="syncEditorInputs()" class="w-full text-sm px-3.5 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Frase / Nota Corta de Portada</label>
+                            <textarea id="inputCoverNote" rows="2" oninput="syncEditorInputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">Un mensaje especial de gratitud y buenos deseos de parte de nuestro equipo para ti.</textarea>
+                        </div>
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="block text-xs font-semibold text-stone-700 mb-1">Año / Óvalo / Sello</label>
+                                <input type="text" id="inputCoverYear" value="2026 • 2027" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-stone-700 mb-1">Pie / Subtítulo Tapa</label>
+                                <input type="text" id="inputCoverFooter" value="¡FELICES FIESTAS!" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- --------------------------------------------------------- -->
+                <!-- PESTAÑA 2: MENSAJE INTERIOR (DIVISIÓN OCCIDENTE)          -->
+                <!-- --------------------------------------------------------- -->
+                <div id="tabPanel_message" class="space-y-4 hidden">
+                    <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200">
+                        <label class="block text-xs font-bold text-amber-950 mb-1.5">Saludo Personalizado Automático por Género</label>
+                        <select id="inputGreetingStyle" onchange="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-amber-300 bg-white font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <option value="querido">Cercano → "Querida [Nombre]," (F) | "Querido [Nombre]," (M) | "Hola, [Nombre]:" (N)</option>
+                            <option value="estimado">Formal → "Estimada [Nombre]," (F) | "Estimado [Nombre]," (M) | "Apreciable [Nombre]," (N)</option>
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Encabezado Superior</label>
+                            <input type="text" id="inputInsideHeader" value="DIVISIÓN OCCIDENTE" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Título Interior</label>
+                            <input type="text" id="inputInsideTitle" value="¡Felices Fiestas!" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold">
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1">
+                            <label class="text-xs font-semibold text-stone-700">Cuerpo del Mensaje</label>
+                            <button type="button" onclick="restoreDefaultOccidenteText()" class="text-[11px] font-bold text-amber-800 hover:text-amber-950 underline">Restaurar mensaje Occidente</button>
+                        </div>
+                        <textarea id="inputInsideBody" rows="6" oninput="syncEditorInputs()" class="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 leading-relaxed">De parte de la División Occidente, queremos detenernos para agradecer los momentos compartidos y todo el apoyo brindado durante este año. Les deseamos días llenos de serenidad, alegría y buena compañía.
+
+Que el año nuevo 2027 venga cargado de salud, nuevos proyectos e ilusión para ti y todos los tuyos.</textarea>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Despedida</label>
+                            <input type="text" id="inputInsideClosing" value="Nuestros mejores deseos," oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Firma</label>
+                            <input type="text" id="inputInsideSignature" value="División Occidente" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-stone-700 mb-1">Fecha</label>
+                            <input type="text" id="inputInsideDate" value="Diciembre 2026" oninput="syncEditorInputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- --------------------------------------------------------- -->
+                <!-- PESTAÑA 3: DESTINATARIOS CSV (Nombre, Correo, Género)     -->
+                <!-- --------------------------------------------------------- -->
+                <div id="tabPanel_csv" class="space-y-4 hidden">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-xs font-bold uppercase tracking-wider text-stone-700">Valores separados por comas (CSV)</p>
+                            <p class="text-[11px] text-stone-500">Encabezados: <code class="font-bold text-stone-700">Nombre, Correo, Género</code></p>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <label class="cursor-pointer text-[11px] font-bold bg-stone-100 hover:bg-stone-200 text-stone-800 px-3 py-1.5 rounded-xl border border-stone-300 transition">
+                                📂 Subir .csv
+                                <input type="file" accept=".csv,.txt" onchange="uploadCsvFile(event)" class="hidden">
+                            </label>
+                            <button type="button" onclick="resetExampleCsv()" class="text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 px-2.5 py-1.5 rounded-xl border border-amber-300 transition">
+                                Ejemplo
+                            </button>
+                        </div>
+                    </div>
+
+                    <textarea id="inputCsvRaw" rows="6" oninput="parseCsvData()" class="w-full font-mono text-xs p-3 rounded-2xl border border-stone-300 bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 leading-relaxed">Nombre, Correo, Género
+María Fernanda López, maria.lopez@ejemplo.com, F
+Carlos Alberto Ruiz, carlos.ruiz@ejemplo.com, M
+Sofía Hernández, sofia.hernandez@ejemplo.com, Femenino
+Jorge Alejandro Mora, jorge.mora@ejemplo.com, Masculino
+Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
+
+                    <div id="csvStatusPill" class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between"><span>✅ 5 destinatarios (5 con correo válido)</span><span class="text-[11px] text-emerald-700">Clic para previsualizar</span></div>
+
+                    <div class="border border-stone-200 rounded-2xl overflow-hidden max-h-60 overflow-y-auto">
+                        <table class="w-full text-left border-collapse text-xs">
+                            <thead class="bg-stone-100 text-stone-600 sticky top-0">
+                                <tr>
+                                    <th class="py-2 px-3 font-bold">Nombre / Correo</th>
+                                    <th class="py-2 px-2 font-bold">Saludo Detectado</th>
+                                    <th class="py-2 px-3 font-bold text-right">Link 3D</th>
+                                </tr>
+                            </thead>
+                            <tbody id="csvTableBody" class="divide-y divide-stone-100 bg-white">
+                <tr onclick="selectRecipientIndex(0)" class="cursor-pointer transition bg-amber-50">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">● María Fernanda López</div>
+                        <div class="text-[11px] text-stone-500">maria.lopez@ejemplo.com</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">Querida María Fernanda,</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(0); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr>
+                <tr onclick="selectRecipientIndex(1)" class="cursor-pointer transition hover:bg-stone-50">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">Carlos Alberto Ruiz</div>
+                        <div class="text-[11px] text-stone-500">carlos.ruiz@ejemplo.com</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">Querido Carlos,</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(1); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr>
+                <tr onclick="selectRecipientIndex(2)" class="cursor-pointer transition hover:bg-stone-50">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">Sofía Hernández</div>
+                        <div class="text-[11px] text-stone-500">sofia.hernandez@ejemplo.com</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">Querida Sofía,</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(2); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr>
+                <tr onclick="selectRecipientIndex(3)" class="cursor-pointer transition hover:bg-stone-50">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">Jorge Alejandro Mora</div>
+                        <div class="text-[11px] text-stone-500">jorge.mora@ejemplo.com</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">Querido Jorge,</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(3); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr>
+                <tr onclick="selectRecipientIndex(4)" class="cursor-pointer transition hover:bg-stone-50">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">Alex Rivera</div>
+                        <div class="text-[11px] text-stone-500">alex.rivera@ejemplo.com</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">Con mucho aprecio, Alex:</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(4); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- --------------------------------------------------------- -->
+                <!-- PESTAÑA 4: GMAIL + GITHUB PAGES + GOOGLE APPS SCRIPT      -->
+                <!-- --------------------------------------------------------- -->
+                <div id="tabPanel_gmail" class="space-y-4 hidden">
+                    <!-- Paso clave: URL de GitHub Pages -->
+                    <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-300/80 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-extrabold text-amber-950">1. URL pública de tu GitHub Pages</label>
+                            <button type="button" onclick="downloadStandaloneIndexHtml()" class="text-[11px] font-bold text-amber-900 underline hover:text-black">
+                                ⬇ Descargar index.html
+                            </button>
+                        </div>
+                        <input type="url" id="inputGithubPagesUrl" placeholder="https://tu-usuario.github.io/postal-occidente/" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium" value="">
+                        <p class="text-[11px] text-amber-900/80 leading-relaxed">
+                            Sube el archivo descargado como <code class="font-bold">index.html</code> a GitHub Pages y pega aquí tu URL. Cada correo llevará un botón hacia <code class="font-bold">URL#c=...</code> que abrirá la carta 3D personalizada en Modo Regalo.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-stone-700 mb-1">2. Asunto del Correo en Gmail</label>
+                        <input type="text" id="inputEmailSubject" value="✨ {{PrimerNombre}}, tenemos una postal especial para ti — División Occidente" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
+                    </div>
+
+                    <!-- Envío Individual Rápido -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <button type="button" onclick="copyVisualCardForGmail()" class="py-3 px-3.5 rounded-2xl bg-gradient-to-r from-red-800 to-rose-700 hover:from-red-900 hover:to-rose-800 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2">
+                            <span>📋</span>
+                            <span>Copiar Postal Visual (Gmail)</span>
+                        </button>
+                        <button type="button" onclick="copyIndividualGiftLink()" class="py-3 px-3.5 rounded-2xl bg-stone-900 hover:bg-stone-800 text-amber-300 font-bold text-xs shadow-md transition flex items-center justify-center gap-2">
+                            <span>🔗</span>
+                            <span>Copiar Link 3D Individual</span>
+                        </button>
+                    </div>
+
+                    <!-- Generador Automático Google Apps Script -->
+                    <div class="p-4 rounded-2xl bg-stone-900 text-stone-100 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <p class="text-xs font-bold text-amber-300">3. Envío Masivo en Gmail (Google Apps Script)</p>
+                                <p class="text-[11px] text-stone-400">Incluye tus <span id="scriptRecipientsCount">5</span> destinatarios CSV con funciones <code class="text-emerald-300">crearBorradoresEnGmail</code> y <code class="text-emerald-300">enviarCorreosATodos</code></p>
+                            </div>
+                            <button type="button" onclick="copyAppsScriptCode()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-1.5 rounded-xl transition">
+                                📋 Copiar Script
+                            </button>
+                        </div>
+                        <textarea id="outputAppsScript" readonly="" rows="8" class="w-full font-mono text-[11px] bg-stone-950 text-emerald-300 p-3 rounded-xl border border-stone-800 focus:outline-none leading-relaxed"></textarea>
+                        <p class="text-[11px] text-stone-400 leading-relaxed">
+                            Pégalo en <a href="https://script.google.com" target="_blank" rel="noopener" class="underline text-amber-300 font-semibold">script.google.com</a>, elige arriba <code class="text-white">crearBorradoresEnGmail</code> para revisar tus borradores o <code class="text-white">enviarCorreosATodos</code> y haz clic en <strong>Ejecutar</strong>.
+                        </p>
+                    </div>
+                </div>
+
+            </div>
+        </aside>
+
+        <!-- ================================================================= -->
+        <!-- ESCENARIO 3D INTERACTIVO DE LA CARTA (DERECHA / MODO REGALO FULL) -->
+        <!-- ================================================================= -->
+        <section id="stageColumn" class="lg:col-span-7 flex flex-col">
+            <div id="forestStageContainer" class="forest-night-stage relative rounded-3xl border border-amber-400/25 shadow-2xl overflow-hidden py-8 px-4 sm:px-8 flex flex-col items-center justify-between min-h-[740px]">
+                <!-- Capa de destellos dorados sutiles -->
+                <div class="ambient-gold-dots pointer-events-none absolute inset-0 opacity-45"></div>
+                <div id="sparklesContainer" class="pointer-events-none absolute inset-0 overflow-hidden z-20"></div>
+
+                <!-- Barra superior dentro del escenario: Selector ◀ / ▶ (en editor) o Botón Salir de Prueba -->
+                <div class="relative z-20 w-full flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <!-- Selector de destinatario CSV sobre la carta 3D -->
+                    <div id="recipientStageBar" class="flex items-center gap-2 bg-black/45 backdrop-blur-md border border-amber-300/25 px-3 py-1.5 rounded-2xl text-stone-100">
+                        <button type="button" onclick="cycleRecipient(-1)" title="Destinatario anterior" class="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold transition">
+                            ◀
+                        </button>
+                        <div class="px-2 min-w-[175px]">
+                            <div class="flex items-center gap-1.5">
+                                <span id="stageRecipientName" class="text-xs font-bold text-amber-200 truncate max-w-[145px]">María Fernanda López</span>
+                                <span id="stageRecipientGender" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30">F</span>
+                            </div>
+                            <p id="stageRecipientSalutation" class="text-[11px] text-emerald-200/80 truncate">Querida María Fernanda,</p>
+                        </div>
+                        <button type="button" onclick="cycleRecipient(1)" title="Siguiente destinatario" class="w-7 h-7 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-xs font-bold transition">
+                            ▶
+                        </button>
+                    </div>
+
+                    <!-- Insignia festiva en Modo Regalo / Botón volver al editor -->
+                    <div class="flex items-center gap-2 ml-auto">
+                        <span id="giftBadgeHeader" class="hidden text-[11px] font-bold uppercase tracking-[0.22em] text-amber-200/90 bg-black/35 backdrop-blur-md px-4 py-1.5 rounded-full border border-amber-300/25">
+                            ✨ Postal Especial • División Occidente
+                        </span>
+                        <button type="button" id="btnExitGiftPreview" onclick="togglePreviewGiftOverlay(false)" class="hidden bg-white/15 hover:bg-white/25 text-white border border-white/30 text-xs font-bold px-4 py-1.5 rounded-full backdrop-blur-md transition">
+                            ← Volver al Editor
+                        </button>
+                    </div>
+                </div>
+
+                <!-- OBJETO CARTA FÍSICA 3D -->
+                <div class="stage-3d relative z-10 w-full flex items-center justify-center my-auto py-3">
+                    <div id="card3dShell" class="card-3d-shell mode-book">
+
+                        <!-- PLIEGO INTERIOR REVELADO -->
+                        <div id="cardInsidePanel" class="card-inside-panel">
+            <div class="spine-crease-shadow"></div>
+            <div class="relative w-full min-h-[625px] bg-[#fbf7f0] p-6 sm:p-9 flex flex-col justify-between">
+                <!-- Marco punteado terracota (#b24c10) -->
+                <div class="absolute inset-3 rounded-xl pointer-events-none" style="border: 2px dashed #b24c10;"></div>
+
+                <!-- Emblema navideño en recuadro + Encabezado DIVISIÓN OCCIDENTE -->
+                <div class="relative z-10 text-center pt-1">
+                    <div class="w-12 h-12 mx-auto mb-2.5 bg-white flex items-center justify-center shadow-sm" style="border: 1.5px solid #b24c10;">
+                        <span class="text-xl">🎄</span>
+                    </div>
+                    <p class="text-[10.5px] font-extrabold tracking-[0.26em] uppercase mb-1" style="color: #b24c10;">
+                        DIVISIÓN OCCIDENTE
+                    </p>
+                    <h1 class="text-2xl sm:text-[30px] font-bold text-stone-900" style="font-family: 'Playfair Display', Georgia, serif;">
+                        ¡Felices Fiestas!
+                    </h1>
+                    <!-- Separador terracota con estrella -->
+                    <div class="flex items-center justify-center gap-2.5 my-3">
+                        <span class="inline-block w-11 h-2" style="background-color: #b24c10;"></span>
+                        <span class="text-xs font-bold" style="color: #b24c10;">✦</span>
+                        <span class="inline-block w-11 h-2" style="background-color: #b24c10;"></span>
+                    </div>
+                </div>
+
+                <!-- Saludo personalizado según género + Mensaje División Occidente -->
+                <div class="relative z-10 my-auto px-2 sm:px-3 text-center">
+                    <p class="text-lg sm:text-xl font-bold text-stone-900 mb-3" style="font-family: 'Playfair Display', Georgia, serif;">
+                        Querida María Fernanda,
+                    </p>
+                    <p class="mb-3.5 text-[15px] sm:text-[16px] leading-[1.72] text-stone-800" style="font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600;">De parte de la División Occidente, queremos detenernos para agradecer los momentos compartidos y todo el apoyo brindado durante este año. Les deseamos días llenos de serenidad, alegría y buena compañía.</p><p class="mb-3.5 text-[15px] sm:text-[16px] leading-[1.72] text-stone-800" style="font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600;">Que el año nuevo 2027 venga cargado de salud, nuevos proyectos e ilusión para ti y todos los tuyos.</p>
+                </div>
+
+                <!-- Cierre, Firma División Occidente, Fecha y botón Cerrar carta -->
+                <div class="relative z-10 text-center pt-3 border-t border-[#e5dac9]">
+                    <p class="text-sm italic text-stone-700 mb-0.5" style="font-family: 'Cormorant Garamond', Georgia, serif;">
+                        Nuestros mejores deseos,
+                    </p>
+                    <p class="text-lg sm:text-xl font-extrabold" style="font-family: 'Playfair Display', Georgia, serif; color: #b24c10;">
+                        División Occidente
+                    </p>
+                    <p class="text-[11px] tracking-[0.16em] text-stone-500 mt-0.5 font-medium">
+                        Diciembre 2026
+                    </p>
+                    <div class="mt-2.5">
+                        <button type="button" onclick="setCardOpen(false)" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#b24c10] hover:text-stone-900 bg-[#efe6d8] hover:bg-[#e5d8c3] px-3.5 py-1 rounded-full transition">
+                            ✉️ Cerrar carta
+                        </button>
+                    </div>
+                </div>
+            </div></div>
+
+                        <!-- TAPA FRONTAL ARTÍSTICA + REVERSO -->
+                        <div id="cardCoverHinge" class="card-cover-hinge" onclick="handleCardCoverClick()">
+                            <div id="cardFaceFront" class="card-face-front">
+                <div class="w-full h-full paper-cotton relative flex flex-col justify-between p-7 sm:p-9 select-none border border-amber-200/90">
+                    <!-- Manchas suaves de acuarela y salpicaduras de polvo dorado en esquinas -->
+                    <div class="absolute -top-10 -right-10 w-48 h-48 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(232,199,118,0.28) 0%, transparent 70%);"></div>
+                    <div class="absolute -bottom-12 -left-10 w-52 h-52 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(226,188,98,0.24) 0%, transparent 70%);"></div>
+                    <svg class="absolute top-2 right-4 w-44 h-36 pointer-events-none opacity-85" viewBox="0 0 180 140">
+                        <circle cx="95" cy="18" r="3" fill="#c99b2c"></circle><circle cx="118" cy="30" r="2" fill="#d4af37"></circle>
+                        <circle cx="76" cy="38" r="2.2" fill="#dfc062"></circle><circle cx="142" cy="20" r="2.8" fill="#b8891e"></circle>
+                        <circle cx="128" cy="52" r="1.6" fill="#c99b2c"></circle><circle cx="62" cy="16" r="1.8" fill="#d4af37"></circle>
+                        <circle cx="154" cy="44" r="2.1" fill="#d4af37"></circle><circle cx="105" cy="46" r="1.4" fill="#b8891e"></circle>
+                    </svg>
+                    <svg class="absolute bottom-2 left-3 w-44 h-40 pointer-events-none opacity-85" viewBox="0 0 180 150">
+                        <circle cx="24" cy="118" r="3.2" fill="#c99b2c"></circle><circle cx="48" cy="102" r="2.2" fill="#d4af37"></circle>
+                        <circle cx="18" cy="86" r="2.4" fill="#dfc062"></circle><circle cx="70" cy="128" r="2.8" fill="#b8891e"></circle>
+                        <circle cx="38" cy="136" r="1.8" fill="#c99b2c"></circle><circle cx="88" cy="114" r="1.9" fill="#d4af37"></circle>
+                    </svg>
+
+                    <!-- Encabezado discreto -->
+                    <div class="relative z-10 flex items-center justify-between">
+                        <span class="text-[10px] font-extrabold tracking-[0.24em] uppercase text-amber-800/80">DIVISIÓN OCCIDENTE</span>
+                        <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-300/70">2026 • 2027</span>
+                    </div>
+
+                    <!-- Composición artística: izquierda caligrafía Caveat inclinada + derecha pino cinta dorada -->
+                    <div class="relative z-10 grid grid-cols-12 items-center gap-1 my-auto py-2">
+                        <div class="col-span-7 text-left pr-1">
+                            <h2 style="font-family: 'Caveat', cursive; transform: rotate(-6deg);" class="text-5xl sm:text-[58px] font-bold leading-[0.95] text-stone-900 mb-3">
+                                Feliz navidad
+                            </h2>
+                            <!-- Doble pincelada decorativa beige -->
+                            <svg viewBox="0 0 180 24" class="w-36 h-auto mb-3.5">
+                                <path d="M5 8 Q90 3 172 6" stroke="#e7decb" stroke-width="6.5" stroke-linecap="round" fill="none"></path>
+                                <path d="M9 18 Q94 13 164 16" stroke="#e7decb" stroke-width="5.5" stroke-linecap="round" fill="none"></path>
+                            </svg>
+                            <!-- Nota corta inclinada -->
+                            <p class="text-xs sm:text-[13px] text-stone-700 leading-relaxed font-medium" style="transform: rotate(-3deg);">
+                                Un mensaje especial de gratitud y buenos deseos de parte de nuestro equipo para ti.
+                            </p>
+                        </div>
+                        <div class="col-span-5 flex justify-end">
+                            
+            <svg viewBox="0 0 250 365" class="w-44 sm:w-52 h-auto drop-shadow-sm" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="ribbonGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#e7c664"></stop>
+                        <stop offset="50%" stop-color="#c6992c"></stop>
+                        <stop offset="100%" stop-color="#9a7215"></stop>
+                    </linearGradient>
+                </defs>
+                <!-- Estrella artesanal de trazos cruzados arriba -->
+                <g stroke="url(#ribbonGold)" stroke-width="5.5" stroke-linecap="round">
+                    <line x1="128" y1="12" x2="128" y2="50"></line>
+                    <line x1="109" y1="31" x2="147" y2="31"></line>
+                    <line x1="114" y1="18" x2="142" y2="44"></line>
+                    <line x1="142" y1="18" x2="114" y2="44"></line>
+                </g>
+                <!-- Cinta continua en zigzag con bucles suaves -->
+                <path d="M 128 56
+                         C 132 76, 90 86, 92 102
+                         C 94 118, 166 108, 166 126
+                         C 166 144, 74 140, 76 160
+                         C 78 180, 184 168, 184 190
+                         C 184 212, 56 208, 58 232
+                         C 60 256, 202 242, 202 268
+                         C 202 294, 38 282, 42 305
+                         C 46 324, 184 316, 224 320" stroke="url(#ribbonGold)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"></path>
+                <!-- Sombras sutiles en los pliegues del listón para dar volumen -->
+                <circle cx="93" cy="102" r="4.5" fill="#855f0d" opacity="0.42"></circle>
+                <circle cx="165" cy="126" r="4.5" fill="#855f0d" opacity="0.42"></circle>
+                <circle cx="77" cy="160" r="4.8" fill="#855f0d" opacity="0.42"></circle>
+                <circle cx="183" cy="190" r="5" fill="#855f0d" opacity="0.42"></circle>
+                <circle cx="59" cy="232" r="5.2" fill="#855f0d" opacity="0.42"></circle>
+                <circle cx="201" cy="268" r="5.2" fill="#855f0d" opacity="0.42"></circle>
+                <!-- Tronco -->
+                <rect x="121" y="328" width="15" height="26" rx="6" fill="url(#ribbonGold)"></rect>
+            </svg>
+                        </div>
+                    </div>
+
+                    <!-- Botón para destapar -->
+                    <div class="relative z-10 pt-2">
+                        <button type="button" onclick="event.stopPropagation(); toggleCard3d();" class="wax-seal-3d w-full py-3 px-5 rounded-full bg-gradient-to-r from-amber-700 via-yellow-600 to-amber-700 text-white font-bold text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 border border-amber-300/70">
+                            <span>✨ Abrir carta para María Fernanda</span>
+                        </button>
+                    </div>
+                </div></div>
+                            <div id="cardFaceBack" class="card-face-back">
+            <div class="w-full h-full flex flex-col items-center justify-center p-8 text-center select-none relative">
+                <div class="absolute inset-4 rounded-xl border border-amber-800/20 pointer-events-none"></div>
+                <div class="w-14 h-14 rounded-2xl border border-[#b24c10]/40 bg-[#fbf7f0] flex items-center justify-center text-2xl mb-3 shadow-sm">
+                    🎄
+                </div>
+                <p class="text-xs font-extrabold tracking-[0.25em] uppercase text-[#b24c10] mb-1">DIVISIÓN OCCIDENTE</p>
+                <p class="text-sm italic text-stone-600" style="font-family: 'Cormorant Garamond', Georgia, serif;">2026 • 2027</p>
+                <button type="button" onclick="event.stopPropagation(); setCardOpen(false);" class="mt-6 text-xs font-bold text-stone-600 hover:text-stone-950 underline">
+                    ✉️ Cerrar carta
+                </button>
+            </div></div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- Controles inferiores para Abrir / Cerrar Carta en 3D -->
+                <div class="relative z-20 mt-5 flex flex-wrap items-center justify-center gap-3">
+                    <button type="button" id="primaryToggleCardBtn" onclick="toggleCard3d()" class="inline-flex items-center gap-2 bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 hover:from-amber-300 hover:to-yellow-400 text-stone-950 font-extrabold text-xs sm:text-sm px-7 py-3 rounded-full shadow-xl shadow-black/40 transition transform active:scale-95">
+                        ✨ Abrir carta
+                    </button>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Buffer invisible para copiar la tabla HTML compatible con Gmail -->
+    <div id="gmailRichBuffer" aria-hidden="true"></div>
+
+    <script>
+        // =====================================================================
+        // ESTADO DE LA APLICACIÓN Y VALORES PRECARGADOS DE DIVISIÓN OCCIDENTE
+        // =====================================================================
+        const DEFAULT_OCCIDENTE_MESSAGE = `De parte de la División Occidente, queremos detenernos para agradecer los momentos compartidos y todo el apoyo brindado durante este año. Les deseamos días llenos de serenidad, alegría y buena compañía.\n\nQue el año nuevo 2027 venga cargado de salud, nuevos proyectos e ilusión para ti y todos los tuyos.`;
+
+        const appState = {
+            coverDesign: 'watercolor', // 'watercolor' | 'crimson' | 'forest'
+            hingeMode: 'book',         // 'book' (rotateY -162deg) | 'envelope' (rotateX 165deg)
+            coverTitle: 'Feliz navidad',
+            coverNote: 'Un mensaje especial de gratitud y buenos deseos de parte de nuestro equipo para ti.',
+            coverYear: '2026 • 2027',
+            coverFooter: '¡FELICES FIESTAS!',
+
+            greetingStyle: 'querido',  // 'querido' | 'estimado'
+            insideHeader: 'DIVISIÓN OCCIDENTE',
+            insideTitle: '¡Felices Fiestas!',
+            insideBody: DEFAULT_OCCIDENTE_MESSAGE,
+            insideClosing: 'Nuestros mejores deseos,',
+            insideSignature: 'División Occidente',
+            insideDate: 'Diciembre 2026',
+
+            githubPagesUrl: '',
+            emailSubject: '✨ {{PrimerNombre}}, tenemos una postal especial para ti — División Occidente',
+
+            isOpen: false,
+            isUrlGiftMode: false,
+            isPreviewGiftMode: false,
+            recipients: [],
+            activeIdx: 0
+        };
+
+        // =====================================================================
+        // UTILIDADES DE SALUDO POR GÉNERO Y ESCAPE SEGURO
+        // =====================================================================
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function normalizeGenderCode(raw) {
+            const val = String(raw || '').trim().toLowerCase();
+            if (['f', 'femenino', 'mujer', 'female', 'ella', 'sra', 'srta'].includes(val)) return 'F';
+            if (['m', 'masculino', 'hombre', 'male', 'el', 'él', 'sr'].includes(val)) return 'M';
+            return 'N';
+        }
+
+        function getShortDisplayName(fullName) {
+            const clean = String(fullName || '').trim();
+            if (!clean) return 'Amigo/a';
+            const parts = clean.split(/\s+/);
+            if (parts.length >= 2 && ['maría', 'maria', 'josé', 'jose', 'juan', 'ana', 'luis'].includes(parts[0].toLowerCase()) && parts[1].length > 2) {
+                return `${parts[0]} ${parts[1]}`;
+            }
+            return parts[0];
+        }
+
+        function computeSalutation(rec) {
+            const person = rec || getCurrentRecipient();
+            const g = normalizeGenderCode(person.gender);
+            const shortName = getShortDisplayName(person.name);
+
+            if (appState.greetingStyle === 'estimado') {
+                if (g === 'F') return `Estimada ${shortName},`;
+                if (g === 'M') return `Estimado ${shortName},`;
+                return `Apreciable ${shortName},`;
+            }
+            if (g === 'F') return `Querida ${shortName},`;
+            if (g === 'M') return `Querido ${shortName},`;
+            return `Con mucho aprecio, ${shortName}:`;
+        }
+
+        function applyRecipientTokens(text, rec) {
+            const person = rec || getCurrentRecipient();
+            const firstName = getShortDisplayName(person.name);
+            return String(text || '')
+                .replace(/\{\{\s*PrimerNombre\s*\}\}/gi, firstName)
+                .replace(/\{\{\s*Nombre\s*\}\}/gi, person.name || firstName)
+                .replace(/\{\{\s*Saludo\s*\}\}/gi, computeSalutation(person));
+        }
+
+        // =====================================================================
+        // ARTE SVG DE LAS 3 TAPAS ARTÍSTICAS (NO PLANAS)
+        // =====================================================================
+        function getGoldenRibbonTreeSvg() {
+            // Pino navideño dibujado como cinta dorada continua en zigzag con estrella artesanal arriba
+            return `
+            <svg viewBox="0 0 250 365" class="w-44 sm:w-52 h-auto drop-shadow-sm" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="ribbonGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#e7c664"/>
+                        <stop offset="50%" stop-color="#c6992c"/>
+                        <stop offset="100%" stop-color="#9a7215"/>
+                    </linearGradient>
+                </defs>
+                <!-- Estrella artesanal de trazos cruzados arriba -->
+                <g stroke="url(#ribbonGold)" stroke-width="5.5" stroke-linecap="round">
+                    <line x1="128" y1="12" x2="128" y2="50"/>
+                    <line x1="109" y1="31" x2="147" y2="31"/>
+                    <line x1="114" y1="18" x2="142" y2="44"/>
+                    <line x1="142" y1="18" x2="114" y2="44"/>
+                </g>
+                <!-- Cinta continua en zigzag con bucles suaves -->
+                <path d="M 128 56
+                         C 132 76, 90 86, 92 102
+                         C 94 118, 166 108, 166 126
+                         C 166 144, 74 140, 76 160
+                         C 78 180, 184 168, 184 190
+                         C 184 212, 56 208, 58 232
+                         C 60 256, 202 242, 202 268
+                         C 202 294, 38 282, 42 305
+                         C 46 324, 184 316, 224 320"
+                      stroke="url(#ribbonGold)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Sombras sutiles en los pliegues del listón para dar volumen -->
+                <circle cx="93" cy="102" r="4.5" fill="#855f0d" opacity="0.42"/>
+                <circle cx="165" cy="126" r="4.5" fill="#855f0d" opacity="0.42"/>
+                <circle cx="77" cy="160" r="4.8" fill="#855f0d" opacity="0.42"/>
+                <circle cx="183" cy="190" r="5" fill="#855f0d" opacity="0.42"/>
+                <circle cx="59" cy="232" r="5.2" fill="#855f0d" opacity="0.42"/>
+                <circle cx="201" cy="268" r="5.2" fill="#855f0d" opacity="0.42"/>
+                <!-- Tronco -->
+                <rect x="121" y="328" width="15" height="26" rx="6" fill="url(#ribbonGold)"/>
+            </svg>`;
+        }
+
+        function getWhiteNordicTreeSvg() {
+            return `
+            <svg viewBox="0 0 110 120" class="w-16 sm:w-20 h-auto mx-auto drop-shadow" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M55 8
+                         C58 17, 67 28, 73 34
+                         C68 35, 64 35, 61 35
+                         C68 45, 78 56, 85 62
+                         C78 63, 73 63, 68 63
+                         C76 75, 87 86, 94 93
+                         C80 97, 69 98, 60 98
+                         L60 111 C60 114, 50 114, 50 111 L50 98
+                         C41 98, 30 97, 16 93
+                         C23 86, 34 75, 42 63
+                         C37 63, 32 63, 25 62
+                         C32 56, 42 45, 49 35
+                         C46 35, 42 35, 37 34
+                         C43 28, 52 17, 55 8 Z"
+                      fill="#fffaf3"/>
+            </svg>`;
+        }
+
+        // =====================================================================
+        // RENDERIZADO DE TAPA FRONTAL, REVERSO E INTERIOR TERRACOTA
+        // =====================================================================
+        function buildCoverFrontHtml(rec) {
+            const title = escapeHtml(applyRecipientTokens(appState.coverTitle, rec));
+            const note = escapeHtml(applyRecipientTokens(appState.coverNote, rec));
+            const yearBadge = escapeHtml(applyRecipientTokens(appState.coverYear, rec));
+            const footerText = escapeHtml(applyRecipientTokens(appState.coverFooter, rec));
+            const firstName = escapeHtml(getShortDisplayName(rec.name));
+
+            // A) PINO DORADO & ACUARELA
+            if (appState.coverDesign === 'watercolor') {
+                return `
+                <div class="w-full h-full paper-cotton relative flex flex-col justify-between p-7 sm:p-9 select-none border border-amber-200/90">
+                    <!-- Manchas suaves de acuarela y salpicaduras de polvo dorado en esquinas -->
+                    <div class="absolute -top-10 -right-10 w-48 h-48 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(232,199,118,0.28) 0%, transparent 70%);"></div>
+                    <div class="absolute -bottom-12 -left-10 w-52 h-52 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(226,188,98,0.24) 0%, transparent 70%);"></div>
+                    <svg class="absolute top-2 right-4 w-44 h-36 pointer-events-none opacity-85" viewBox="0 0 180 140">
+                        <circle cx="95" cy="18" r="3" fill="#c99b2c"/><circle cx="118" cy="30" r="2" fill="#d4af37"/>
+                        <circle cx="76" cy="38" r="2.2" fill="#dfc062"/><circle cx="142" cy="20" r="2.8" fill="#b8891e"/>
+                        <circle cx="128" cy="52" r="1.6" fill="#c99b2c"/><circle cx="62" cy="16" r="1.8" fill="#d4af37"/>
+                        <circle cx="154" cy="44" r="2.1" fill="#d4af37"/><circle cx="105" cy="46" r="1.4" fill="#b8891e"/>
+                    </svg>
+                    <svg class="absolute bottom-2 left-3 w-44 h-40 pointer-events-none opacity-85" viewBox="0 0 180 150">
+                        <circle cx="24" cy="118" r="3.2" fill="#c99b2c"/><circle cx="48" cy="102" r="2.2" fill="#d4af37"/>
+                        <circle cx="18" cy="86" r="2.4" fill="#dfc062"/><circle cx="70" cy="128" r="2.8" fill="#b8891e"/>
+                        <circle cx="38" cy="136" r="1.8" fill="#c99b2c"/><circle cx="88" cy="114" r="1.9" fill="#d4af37"/>
+                    </svg>
+
+                    <!-- Encabezado discreto -->
+                    <div class="relative z-10 flex items-center justify-between">
+                        <span class="text-[10px] font-extrabold tracking-[0.24em] uppercase text-amber-800/80">DIVISIÓN OCCIDENTE</span>
+                        ${yearBadge ? `<span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-300/70">${yearBadge}</span>` : ''}
+                    </div>
+
+                    <!-- Composición artística: izquierda caligrafía Caveat inclinada + derecha pino cinta dorada -->
+                    <div class="relative z-10 grid grid-cols-12 items-center gap-1 my-auto py-2">
+                        <div class="col-span-7 text-left pr-1">
+                            <h2 style="font-family: 'Caveat', cursive; transform: rotate(-6deg);" class="text-5xl sm:text-[58px] font-bold leading-[0.95] text-stone-900 mb-3">
+                                ${title}
+                            </h2>
+                            <!-- Doble pincelada decorativa beige -->
+                            <svg viewBox="0 0 180 24" class="w-36 h-auto mb-3.5">
+                                <path d="M5 8 Q90 3 172 6" stroke="#e7decb" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+                                <path d="M9 18 Q94 13 164 16" stroke="#e7decb" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+                            </svg>
+                            <!-- Nota corta inclinada -->
+                            <p class="text-xs sm:text-[13px] text-stone-700 leading-relaxed font-medium" style="transform: rotate(-3deg);">
+                                ${note}
+                            </p>
+                        </div>
+                        <div class="col-span-5 flex justify-end">
+                            ${getGoldenRibbonTreeSvg()}
+                        </div>
+                    </div>
+
+                    <!-- Botón para destapar -->
+                    <div class="relative z-10 pt-2">
+                        <button type="button" onclick="event.stopPropagation(); toggleCard3d();" class="wax-seal-3d w-full py-3 px-5 rounded-full bg-gradient-to-r from-amber-700 via-yellow-600 to-amber-700 text-white font-bold text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 border border-amber-300/70">
+                            <span>✨ Abrir carta para ${firstName}</span>
+                        </button>
+                    </div>
+                </div>`;
+            }
+
+            // B) RAYAS CARMESÍ MERRY & BRIGHT
+            if (appState.coverDesign === 'crimson') {
+                return `
+                <div class="w-full h-full crimson-stripes relative flex flex-col justify-between p-8 sm:p-10 select-none text-[#fffaf3]">
+                    <div class="absolute inset-0 bg-gradient-to-b from-black/5 via-transparent to-black/30 pointer-events-none"></div>
+                    <div class="absolute inset-3.5 rounded-xl border border-white/15 pointer-events-none"></div>
+
+                    <!-- Pino blanco minimalista arriba -->
+                    <div class="relative z-10 pt-1 text-center">
+                        ${getWhiteNordicTreeSvg()}
+                    </div>
+
+                    <!-- Tipografía cursiva luminosa Pacifico + óvalo dibujado a mano -->
+                    <div class="relative z-10 my-auto text-center">
+                        <h2 style="font-family: 'Pacifico', cursive; transform: rotate(-5deg);" class="text-4xl sm:text-[50px] leading-[1.18] text-[#fffaf3] drop-shadow-md">
+                            ${title}
+                        </h2>
+
+                        ${yearBadge ? `
+                        <div class="flex justify-end pr-3 mt-3">
+                            <div class="relative inline-flex items-center justify-center px-5 py-1.5" style="transform: rotate(-12deg);">
+                                <svg viewBox="0 0 150 56" class="absolute inset-0 w-full h-full" fill="none">
+                                    <path d="M18 15 C54 3, 134 5, 140 25 C145 45, 86 53, 27 48 C5 45, 6 20, 34 12" stroke="#fffaf3" stroke-width="2.8" stroke-linecap="round"/>
+                                </svg>
+                                <span class="relative text-xs sm:text-sm font-extrabold tracking-wider text-white">${yearBadge}</span>
+                            </div>
+                        </div>` : ''}
+
+                        <p class="text-xs text-rose-100/90 max-w-xs mx-auto mt-4 leading-relaxed">
+                            ${note}
+                        </p>
+                    </div>
+
+                    <!-- ¡FELICES FIESTAS! abajo + botón -->
+                    <div class="relative z-10 text-center space-y-3.5">
+                        <p class="text-xs font-extrabold tracking-[0.26em] uppercase text-white">${footerText}</p>
+                        <button type="button" onclick="event.stopPropagation(); toggleCard3d();" class="wax-seal-3d w-full py-3 px-5 rounded-full bg-[#fffaf2] hover:bg-white text-[#790b10] font-extrabold text-xs sm:text-sm tracking-wide">
+                            ✨ Abrir carta para ${firstName}
+                        </button>
+                    </div>
+                </div>`;
+            }
+
+            // C) SOBRE REAL BOSQUE & LACRE CON INICIALES "DO"
+            return `
+            <div class="w-full h-full forest-envelope-surface relative flex flex-col justify-between p-8 select-none text-amber-50 overflow-hidden">
+                <!-- Marco dorado doble -->
+                <div class="absolute inset-3.5 rounded-xl border border-amber-400/45 pointer-events-none"></div>
+                <div class="absolute inset-5 rounded-lg border border-amber-400/20 pointer-events-none"></div>
+
+                <!-- Solapa triangular superior realista con caída de sombra -->
+                <svg viewBox="0 0 400 225" preserveAspectRatio="none" class="absolute top-0 left-0 w-full h-56 pointer-events-none drop-shadow-2xl">
+                    <defs>
+                        <linearGradient id="envFlap" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#1b5935"/>
+                            <stop offset="100%" stop-color="#0b2817"/>
+                        </linearGradient>
+                    </defs>
+                    <polygon points="0,0 400,0 200,202" fill="url(#envFlap)" stroke="#d4af37" stroke-width="1.6" stroke-opacity="0.65"/>
+                </svg>
+
+                <div class="relative z-10 text-center pt-1">
+                    <span class="text-[10px] font-extrabold tracking-[0.28em] uppercase text-amber-300/95">DIVISIÓN OCCIDENTE</span>
+                </div>
+
+                <!-- Sello de lacre rojo/dorado en relieve con las iniciales "DO" -->
+                <div class="relative z-10 my-auto flex flex-col items-center text-center pt-10">
+                    <button type="button" onclick="event.stopPropagation(); toggleCard3d();" title="Romper lacre y abrir carta" class="wax-seal-3d w-24 h-24 rounded-full bg-gradient-to-br from-red-700 via-red-800 to-rose-950 border-2 border-amber-400 flex flex-col items-center justify-center text-amber-200 mb-5">
+                        <div class="w-[74px] h-[74px] rounded-full border border-amber-300/60 flex flex-col items-center justify-center">
+                            <span class="text-2xl font-bold tracking-wider" style="font-family: 'Playfair Display', Georgia, serif;">DO</span>
+                            <span class="text-[8px] uppercase tracking-[0.22em] text-amber-300 font-bold">Abrir</span>
+                        </div>
+                    </button>
+
+                    <h2 style="font-family: 'Playfair Display', Georgia, serif;" class="text-3xl sm:text-4xl font-bold text-amber-200 drop-shadow mb-1.5">
+                        ${title}
+                    </h2>
+                    ${yearBadge ? `<span class="text-[11px] tracking-[0.24em] uppercase text-amber-300/85 font-bold mb-3">${yearBadge}</span>` : ''}
+                    <p class="text-xs text-emerald-100/85 max-w-xs leading-relaxed">
+                        ${note}
+                    </p>
+                </div>
+
+                <div class="relative z-10">
+                    <button type="button" onclick="event.stopPropagation(); toggleCard3d();" class="wax-seal-3d w-full py-3 px-5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-stone-950 font-extrabold text-xs sm:text-sm tracking-wide">
+                        ✨ Abrir carta para ${firstName}
+                    </button>
+                </div>
+            </div>`;
+        }
+
+        function buildCoverBackHtml(rec) {
+            return `
+            <div class="w-full h-full flex flex-col items-center justify-center p-8 text-center select-none relative">
+                <div class="absolute inset-4 rounded-xl border border-amber-800/20 pointer-events-none"></div>
+                <div class="w-14 h-14 rounded-2xl border border-[#b24c10]/40 bg-[#fbf7f0] flex items-center justify-center text-2xl mb-3 shadow-sm">
+                    🎄
+                </div>
+                <p class="text-xs font-extrabold tracking-[0.25em] uppercase text-[#b24c10] mb-1">DIVISIÓN OCCIDENTE</p>
+                <p class="text-sm italic text-stone-600" style="font-family: 'Cormorant Garamond', Georgia, serif;">${escapeHtml(appState.coverYear)}</p>
+                <button type="button" onclick="event.stopPropagation(); setCardOpen(false);" class="mt-6 text-xs font-bold text-stone-600 hover:text-stone-950 underline">
+                    ✉️ Cerrar carta
+                </button>
+            </div>`;
+        }
+
+        function buildInsideLetterHtml(rec) {
+            // Interior: Papel crema (#fbf7f0) con marco punteado terracota (#b24c10)
+            const header = escapeHtml(applyRecipientTokens(appState.insideHeader, rec));
+            const title = escapeHtml(applyRecipientTokens(appState.insideTitle, rec));
+            const salutation = escapeHtml(computeSalutation(rec));
+            const rawBody = applyRecipientTokens(appState.insideBody, rec);
+            const closing = escapeHtml(applyRecipientTokens(appState.insideClosing, rec));
+            const signature = escapeHtml(applyRecipientTokens(appState.insideSignature, rec));
+            const dateStr = escapeHtml(applyRecipientTokens(appState.insideDate, rec));
+
+            const paragraphsHtml = rawBody
+                .split(/\n\s*\n/)
+                .map(p => p.trim())
+                .filter(Boolean)
+                .map(p => `<p class="mb-3.5 text-[15px] sm:text-[16px] leading-[1.72] text-stone-800" style="font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600;">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
+                .join('');
+
+            return `
+            <div class="spine-crease-shadow"></div>
+            <div class="relative w-full min-h-[625px] bg-[#fbf7f0] p-6 sm:p-9 flex flex-col justify-between">
+                <!-- Marco punteado terracota (#b24c10) -->
+                <div class="absolute inset-3 rounded-xl pointer-events-none" style="border: 2px dashed #b24c10;"></div>
+
+                <!-- Emblema navideño en recuadro + Encabezado DIVISIÓN OCCIDENTE -->
+                <div class="relative z-10 text-center pt-1">
+                    <div class="w-12 h-12 mx-auto mb-2.5 bg-white flex items-center justify-center shadow-sm" style="border: 1.5px solid #b24c10;">
+                        <span class="text-xl">🎄</span>
+                    </div>
+                    <p class="text-[10.5px] font-extrabold tracking-[0.26em] uppercase mb-1" style="color: #b24c10;">
+                        ${header}
+                    </p>
+                    <h1 class="text-2xl sm:text-[30px] font-bold text-stone-900" style="font-family: 'Playfair Display', Georgia, serif;">
+                        ${title}
+                    </h1>
+                    <!-- Separador terracota con estrella -->
+                    <div class="flex items-center justify-center gap-2.5 my-3">
+                        <span class="inline-block w-11 h-2" style="background-color: #b24c10;"></span>
+                        <span class="text-xs font-bold" style="color: #b24c10;">✦</span>
+                        <span class="inline-block w-11 h-2" style="background-color: #b24c10;"></span>
+                    </div>
+                </div>
+
+                <!-- Saludo personalizado según género + Mensaje División Occidente -->
+                <div class="relative z-10 my-auto px-2 sm:px-3 text-center">
+                    <p class="text-lg sm:text-xl font-bold text-stone-900 mb-3" style="font-family: 'Playfair Display', Georgia, serif;">
+                        ${salutation}
+                    </p>
+                    ${paragraphsHtml}
+                </div>
+
+                <!-- Cierre, Firma División Occidente, Fecha y botón Cerrar carta -->
+                <div class="relative z-10 text-center pt-3 border-t border-[#e5dac9]">
+                    <p class="text-sm italic text-stone-700 mb-0.5" style="font-family: 'Cormorant Garamond', Georgia, serif;">
+                        ${closing}
+                    </p>
+                    <p class="text-lg sm:text-xl font-extrabold" style="font-family: 'Playfair Display', Georgia, serif; color: #b24c10;">
+                        ${signature}
+                    </p>
+                    <p class="text-[11px] tracking-[0.16em] text-stone-500 mt-0.5 font-medium">
+                        ${dateStr}
+                    </p>
+                    <div class="mt-2.5">
+                        <button type="button" onclick="setCardOpen(false)" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#b24c10] hover:text-stone-900 bg-[#efe6d8] hover:bg-[#e5d8c3] px-3.5 py-1 rounded-full transition">
+                            ✉️ Cerrar carta
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        // =====================================================================
+        // INTERACCIÓN 3D DE ABRIR Y CERRAR LA CARTA
+        // =====================================================================
+        function handleCardCoverClick() {
+            if (!appState.isOpen) setCardOpen(true);
+        }
+
+        function toggleCard3d() {
+            setCardOpen(!appState.isOpen);
+        }
+
+        function setCardOpen(openState) {
+            const openingNow = !appState.isOpen && openState;
+            appState.isOpen = openState;
+
+            const shell = document.getElementById('card3dShell');
+            if (shell) {
+                shell.classList.toggle('is-open', appState.isOpen);
+            }
+
+            const btn = document.getElementById('primaryToggleCardBtn');
+            if (btn) {
+                btn.innerHTML = appState.isOpen ? '✉️ Cerrar carta' : '✨ Abrir carta';
+            }
+
+            if (openingNow) {
+                spawnGoldSparkles();
+            }
+        }
+
+        function spawnGoldSparkles() {
+            const box = document.getElementById('sparklesContainer');
+            if (!box) return;
+            for (let i = 0; i < 20; i++) {
+                const sp = document.createElement('div');
+                sp.className = 'sparkle-particle';
+                const size = 4 + Math.random() * 6;
+                sp.style.width = `${size}px`;
+                sp.style.height = `${size}px`;
+                sp.style.left = `${24 + Math.random() * 52}%`;
+                sp.style.top = `${28 + Math.random() * 44}%`;
+                sp.style.background = i % 2 === 0 ? '#fde047' : '#f59e0b';
+                sp.style.boxShadow = '0 0 10px #fbbf24';
+                sp.style.animationDelay = `${Math.random() * 0.35}s`;
+                box.appendChild(sp);
+                setTimeout(() => sp.remove(), 1700);
+            }
+        }
+
+        // =====================================================================
+        // PARSER CSV (Nombre, Correo, Género) Y SELECTOR DE DESTINATARIOS
+        // =====================================================================
+        function splitCsvRow(rowStr, sep) {
+            const cols = [];
+            let cur = '';
+            let quoted = false;
+            for (let i = 0; i < rowStr.length; i++) {
+                const ch = rowStr[i];
+                if (ch === '"') quoted = !quoted;
+                else if (ch === sep && !quoted) {
+                    cols.push(cur.trim());
+                    cur = '';
+                } else {
+                    cur += ch;
+                }
+            }
+            cols.push(cur.trim());
+            return cols;
+        }
+
+        function parseCsvData() {
+            const raw = document.getElementById('inputCsvRaw').value || '';
+            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            const list = [];
+
+            if (lines.length > 0) {
+                const sep = lines[0].includes('\t') ? '\t' : (lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',');
+                const firstCols = splitCsvRow(lines[0], sep).map(c => c.toLowerCase());
+                const hasHeader = firstCols.some(c => c.includes('nombre') || c.includes('correo') || c.includes('email') || c.includes('género') || c.includes('genero'));
+
+                let iName = 0, iMail = 1, iGen = 2;
+                if (hasHeader) {
+                    firstCols.forEach((h, idx) => {
+                        if (h.includes('nombre') || h.includes('name')) iName = idx;
+                        else if (h.includes('correo') || h.includes('email') || h.includes('mail')) iMail = idx;
+                        else if (h.includes('género') || h.includes('genero') || h.includes('sexo') || h.includes('gender')) iGen = idx;
+                    });
+                }
+
+                for (let r = hasHeader ? 1 : 0; r < lines.length; r++) {
+                    const cols = splitCsvRow(lines[r], sep);
+                    const name = (cols[iName] || '').trim();
+                    const email = (cols[iMail] || '').trim();
+                    const genderRaw = (cols[iGen] || 'N').trim();
+                    if (!name && !email) continue;
+                    list.push({
+                        name: name || 'Invitado Especial',
+                        email: email,
+                        gender: normalizeGenderCode(genderRaw),
+                        validEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+                    });
+                }
+            }
+
+            if (list.length === 0) {
+                list.push({ name: 'María Fernanda López', email: 'maria.lopez@ejemplo.com', gender: 'F', validEmail: true });
+            }
+
+            appState.recipients = list;
+            if (appState.activeIdx >= list.length) appState.activeIdx = 0;
+
+            renderCsvTable();
+            renderCardAndOutputs();
+        }
+
+        function renderCsvTable() {
+            const tbody = document.getElementById('csvTableBody');
+            const counter = document.getElementById('csvTabCounter');
+            const scriptCounter = document.getElementById('scriptRecipientsCount');
+            const pill = document.getElementById('csvStatusPill');
+
+            counter.textContent = appState.recipients.length;
+            const validCount = appState.recipients.filter(r => r.validEmail).length;
+            if (scriptCounter) scriptCounter.textContent = validCount;
+
+            pill.innerHTML = `<span>✅ ${appState.recipients.length} destinatarios (${validCount} con correo válido)</span><span class="text-[11px] text-emerald-700">Clic para previsualizar</span>`;
+
+            tbody.innerHTML = appState.recipients.map((r, idx) => {
+                const active = idx === appState.activeIdx;
+                return `
+                <tr onclick="selectRecipientIndex(${idx})" class="cursor-pointer transition ${active ? 'bg-amber-50' : 'hover:bg-stone-50'}">
+                    <td class="py-2 px-3">
+                        <div class="font-bold text-stone-900">${active ? '● ' : ''}${escapeHtml(r.name)}</div>
+                        <div class="text-[11px] ${r.validEmail ? 'text-stone-500' : 'text-rose-600 font-semibold'}">${escapeHtml(r.email || 'Sin correo')}</div>
+                    </td>
+                    <td class="py-2 px-2">
+                        <span class="text-[11px] font-semibold text-amber-900">${escapeHtml(computeSalutation(r))}</span>
+                    </td>
+                    <td class="py-2 px-3 text-right">
+                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(${idx}); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
+                            🔗 Link
+                        </button>
+                    </td>
+                </tr>`;
+            }).join('');
+        }
+
+        function getCurrentRecipient() {
+            return appState.recipients[appState.activeIdx] || {
+                name: 'María Fernanda López',
+                email: 'maria.lopez@ejemplo.com',
+                gender: 'F',
+                validEmail: true
+            };
+        }
+
+        function selectRecipientIndex(idx) {
+            appState.activeIdx = idx;
+            renderCsvTable();
+            renderCardAndOutputs();
+        }
+
+        function cycleRecipient(step) {
+            if (!appState.recipients.length) return;
+            appState.activeIdx = (appState.activeIdx + step + appState.recipients.length) % appState.recipients.length;
+            renderCsvTable();
+            renderCardAndOutputs();
+        }
+
+        function uploadCsvFile(e) {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                document.getElementById('inputCsvRaw').value = ev.target.result;
+                parseCsvData();
+                notifyToast('📂', 'CSV cargado con éxito', 'Se actualizaron los nombres, correos y saludos por género.');
+            };
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        function resetExampleCsv() {
+            document.getElementById('inputCsvRaw').value = `Nombre, Correo, Género
+María Fernanda López, maria.lopez@ejemplo.com, F
+Carlos Alberto Ruiz, carlos.ruiz@ejemplo.com, M
+Sofía Hernández, sofia.hernandez@ejemplo.com, Femenino
+Jorge Alejandro Mora, jorge.mora@ejemplo.com, Masculino
+Alex Rivera, alex.rivera@ejemplo.com, N`;
+            parseCsvData();
+        }
+
+        // =====================================================================
+        // PAYLOAD BASE64 UTF-8 (#c=...) Y MODO REGALO AUTOMÁTICO
+        // =====================================================================
+        function encodeBase64Utf8(obj) {
+            const json = JSON.stringify(obj);
+            const bytes = encodeURIComponent(json).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode('0x' + hex));
+            return btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        function decodeBase64Utf8(token) {
+            try {
+                let b64 = token.replace(/-/g, '+').replace(/_/g, '/');
+                while (b64.length % 4) b64 += '=';
+                const bin = atob(b64);
+                const pct = bin.split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('');
+                return JSON.parse(decodeURIComponent(pct));
+            } catch (err) {
+                return null;
+            }
+        }
+
+        function buildGiftUrlForRecipient(rec) {
+            const customBase = (appState.githubPagesUrl || '').trim();
+            const currentClean = window.location.href.split('#')[0].split('?')[0];
+            const base = customBase || currentClean;
+
+            const payload = {
+                d: appState.coverDesign,
+                h: appState.hingeMode,
+                ct: appState.coverTitle,
+                cn: appState.coverNote,
+                cy: appState.coverYear,
+                cf: appState.coverFooter,
+                gs: appState.greetingStyle,
+                ih: appState.insideHeader,
+                it: appState.insideTitle,
+                ib: appState.insideBody,
+                ic: appState.insideClosing,
+                is: appState.insideSignature,
+                id: appState.insideDate,
+                n: rec.name,
+                g: rec.gender
+            };
+            return `${base}#c=${encodeBase64Utf8(payload)}`;
+        }
+
+        function activateFullScreenGiftLayout(isRealRecipientHash) {
+            document.getElementById('studioTopBar').classList.toggle('hidden', true);
+            document.getElementById('editorSidebar').classList.toggle('hidden', true);
+            document.getElementById('recipientStageBar').classList.toggle('hidden', true);
+
+            const main = document.getElementById('mainWorkspace');
+            main.className = 'flex-1 w-full min-h-screen flex flex-col';
+
+            const stageCol = document.getElementById('stageColumn');
+            stageCol.className = 'w-full flex-1 flex flex-col';
+
+            const forest = document.getElementById('forestStageContainer');
+            forest.className = 'forest-night-stage relative w-full flex-1 py-8 px-4 sm:px-8 flex flex-col items-center justify-between min-h-screen';
+
+            document.getElementById('giftBadgeHeader').classList.remove('hidden');
+            document.getElementById('btnExitGiftPreview').classList.toggle('hidden', isRealRecipientHash);
+
+            setCardOpen(false);
+        }
+
+        function togglePreviewGiftOverlay(enterGift) {
+            appState.isPreviewGiftMode = enterGift;
+            if (enterGift) {
+                activateFullScreenGiftLayout(false);
+            } else {
+                document.getElementById('studioTopBar').classList.remove('hidden');
+                document.getElementById('editorSidebar').classList.remove('hidden');
+                document.getElementById('recipientStageBar').classList.remove('hidden');
+
+                document.getElementById('mainWorkspace').className = 'flex-1 max-w-[1460px] w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start';
+                document.getElementById('stageColumn').className = 'lg:col-span-7 flex flex-col';
+                document.getElementById('forestStageContainer').className = 'forest-night-stage relative rounded-3xl border border-amber-400/25 shadow-2xl overflow-hidden py-8 px-4 sm:px-8 flex flex-col items-center justify-between min-h-[740px]';
+
+                document.getElementById('giftBadgeHeader').classList.add('hidden');
+                document.getElementById('btnExitGiftPreview').classList.add('hidden');
+            }
+        }
+
+        function checkHashGiftModeOnLoad() {
+            const hash = window.location.hash || '';
+            if (!hash.startsWith('#c=')) return false;
+            const decoded = decodeBase64Utf8(hash.slice(3));
+            if (!decoded) return false;
+
+            appState.isUrlGiftMode = true;
+            appState.coverDesign = decoded.d || 'watercolor';
+            appState.hingeMode = decoded.h || 'book';
+            appState.coverTitle = decoded.ct ?? appState.coverTitle;
+            appState.coverNote = decoded.cn ?? appState.coverNote;
+            appState.coverYear = decoded.cy ?? appState.coverYear;
+            appState.coverFooter = decoded.cf ?? appState.coverFooter;
+            appState.greetingStyle = decoded.gs || 'querido';
+            appState.insideHeader = decoded.ih ?? appState.insideHeader;
+            appState.insideTitle = decoded.it ?? appState.insideTitle;
+            appState.insideBody = decoded.ib ?? appState.insideBody;
+            appState.insideClosing = decoded.ic ?? appState.insideClosing;
+            appState.insideSignature = decoded.is ?? appState.insideSignature;
+            appState.insideDate = decoded.id ?? appState.insideDate;
+
+            appState.recipients = [{
+                name: decoded.n || 'Invitado Especial',
+                email: '',
+                gender: decoded.g || 'N',
+                validEmail: true
+            }];
+            appState.activeIdx = 0;
+
+            applyHingeClass();
+            renderCardAndOutputs();
+            activateFullScreenGiftLayout(true);
+            return true;
+        }
+
+        // =====================================================================
+        // DESCARGA DIRECTA DE index.html AUTÓNOMO PARA GITHUB PAGES
+        // =====================================================================
+        function downloadStandaloneIndexHtml() {
+            // Clonamos el documento limpio para que descargue un index.html 100% autónomo con los textos actuales precargados
+            const clone = document.documentElement.cloneNode(true);
+
+            // Sincronizar valores actuales en los inputs del clon para que queden guardados por defecto
+            const syncVal = (id, val) => {
+                const el = clone.querySelector('#' + id);
+                if (!el) return;
+                if (el.tagName === 'TEXTAREA') el.textContent = val;
+                else el.setAttribute('value', val);
+            };
+
+            syncVal('inputCoverTitle', appState.coverTitle);
+            syncVal('inputCoverNote', appState.coverNote);
+            syncVal('inputCoverYear', appState.coverYear);
+            syncVal('inputCoverFooter', appState.coverFooter);
+            syncVal('inputInsideHeader', appState.insideHeader);
+            syncVal('inputInsideTitle', appState.insideTitle);
+            syncVal('inputInsideBody', appState.insideBody);
+            syncVal('inputInsideClosing', appState.insideClosing);
+            syncVal('inputInsideSignature', appState.insideSignature);
+            syncVal('inputInsideDate', appState.insideDate);
+            syncVal('inputGithubPagesUrl', appState.githubPagesUrl);
+            syncVal('inputEmailSubject', appState.emailSubject);
+            syncVal('inputCsvRaw', document.getElementById('inputCsvRaw').value);
+
+            // Limpiar buffers temporales en el clon
+            const richBuf = clone.querySelector('#gmailRichBuffer');
+            if (richBuf) richBuf.innerHTML = '';
+            const spBox = clone.querySelector('#sparklesContainer');
+            if (spBox) spBox.innerHTML = '';
+
+            const doctype = '<!DOCTYPE html>\n';
+            const fullHtml = doctype + clone.outerHTML;
+
+            const blob = new Blob([fullHtml], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'index.html';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+            notifyToast('⬇', '¡Archivo index.html descargado!', 'Súbelo tal cual a tu repositorio público de GitHub y activa GitHub Pages.');
+        }
+
+        // =====================================================================
+        // POSTAL HTML PARA GMAIL + GENERADOR DE GOOGLE APPS SCRIPT
+        // =====================================================================
+        function buildGmailTableHtml(rec) {
+            const giftLink = escapeHtml(buildGiftUrlForRecipient(rec));
+            const firstName = escapeHtml(getShortDisplayName(rec.name));
+            const title = escapeHtml(applyRecipientTokens(appState.coverTitle, rec));
+            const note = escapeHtml(applyRecipientTokens(appState.coverNote, rec));
+            const yearStr = escapeHtml(applyRecipientTokens(appState.coverYear, rec));
+
+            let cardBg = '#fcfaf5';
+            let textColor = '#1c1917';
+            let accent = '#b8891e';
+            let btnBg = '#b45309';
+            let btnText = '#ffffff';
+            let extraStyle = '';
+
+            if (appState.coverDesign === 'crimson') {
+                cardBg = '#8f1117';
+                textColor = '#fffaf3';
+                accent = '#fde68a';
+                btnBg = '#fffaf2';
+                btnText = '#790b10';
+                extraStyle = 'background-image: repeating-linear-gradient(90deg, #8f1117 0px, #8f1117 22px, #790b10 22px, #790b10 44px);';
+            } else if (appState.coverDesign === 'forest') {
+                cardBg = '#103820';
+                textColor = '#fef3c7';
+                accent = '#eab308';
+                btnBg = '#eab308';
+                btnText = '#1c1917';
+            }
+
+            return `
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#092214" style="background-color:#092214; width:100%; margin:0; padding:0;">
+                <tr>
+                    <td align="center" style="padding: 38px 16px;">
+                        <table role="presentation" width="500" cellpadding="0" cellspacing="0" border="0" bgcolor="${cardBg}" style="max-width:500px; width:100%; background-color:${cardBg}; ${extraStyle} border-radius:20px; border:2px solid ${accent}; box-shadow:0 22px 48px rgba(0,0,0,0.45);">
+                            <tr>
+                                <td align="center" style="padding: 40px 30px;">
+                                    <p style="margin:0 0 12px 0; font-family:Arial,sans-serif; font-size:11px; letter-spacing:3px; text-transform:uppercase; font-weight:bold; color:${accent};">DIVISIÓN OCCIDENTE</p>
+                                    <div style="font-size:40px; line-height:44px; margin:0 0 12px 0;">🎄</div>
+                                    <h1 style="margin:0 0 12px 0; font-family:Georgia,'Times New Roman',serif; font-style:italic; font-size:40px; line-height:1.15; color:${textColor};">${title}</h1>
+                                    ${yearStr ? `<p style="display:inline-block; margin:0 0 18px 0; padding:4px 14px; border:1px solid ${accent}; border-radius:999px; font-family:Arial,sans-serif; font-size:12px; font-weight:bold; color:${textColor};">${yearStr}</p>` : ''}
+                                    <p style="margin:0 auto 26px auto; max-width:360px; font-family:Georgia,serif; font-size:16px; line-height:1.6; color:${textColor};">${note}</p>
+                                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center">
+                                        <tr>
+                                            <td align="center" bgcolor="${btnBg}" style="background-color:${btnBg}; border-radius:999px;">
+                                                <a href="${giftLink}" target="_blank" style="display:inline-block; padding:15px 32px; font-family:Arial,sans-serif; font-size:14px; font-weight:bold; color:${btnText}; text-decoration:none; border-radius:999px;">
+                                                    ✨ Abrir carta para ${firstName}
+                                                </a>
+                                            </td>
+                                        </tr>
+                                    </table>
+                                    <p style="margin:16px 0 0 0; font-family:Arial,sans-serif; font-size:11px; color:${textColor}; opacity:0.8;">Haz clic en el botón para destapar y abrir tu carta interactiva en 3D</p>
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>`;
+        }
+
+        function refreshGmailOutputs() {
+            appState.githubPagesUrl = document.getElementById('inputGithubPagesUrl').value;
+            appState.emailSubject = document.getElementById('inputEmailSubject').value;
+
+            const validList = appState.recipients.filter(r => r.validEmail);
+            const entries = validList.map(rec => ({
+                nombre: rec.name,
+                correo: rec.email,
+                asunto: applyRecipientTokens(appState.emailSubject, rec),
+                saludoTexto: computeSalutation(rec),
+                htmlBody: buildGmailTableHtml(rec)
+            }));
+
+            const script = `/**
+ * POSTALES INTERACTIVAS 3D — DIVISIÓN OCCIDENTE
+ * Destinatarios CSV integrados: ${entries.length}
+ * Instrucciones: Pega este código en https://script.google.com
+ * 1) Ejecuta crearBorradoresEnGmail() para revisarlos en tu carpeta Borradores.
+ * 2) O ejecuta enviarCorreosATodos() para enviarlos directamente.
+ */
+const DESTINATARIOS_OCCIDENTE = ${JSON.stringify(entries, null, 2)};
+
+function crearBorradoresEnGmail() {
+  DESTINATARIOS_OCCIDENTE.forEach(function(d) {
+    GmailApp.createDraft(d.correo, d.asunto, d.saludoTexto, { htmlBody: d.htmlBody });
+  });
+  Logger.log("✅ Se crearon " + DESTINATARIOS_OCCIDENTE.length + " borradores personalizados en Gmail.");
+}
+
+function enviarCorreosATodos() {
+  DESTINATARIOS_OCCIDENTE.forEach(function(d) {
+    GmailApp.sendEmail(d.correo, d.asunto, d.saludoTexto, { htmlBody: d.htmlBody });
+  });
+  Logger.log("🚀 Se enviaron " + DESTINATARIOS_OCCIDENTE.length + " postales personalizadas.");
+}`;
+
+            const out = document.getElementById('outputAppsScript');
+            if (out) out.value = script;
+        }
+
+        function copyVisualCardForGmail() {
+            const rec = getCurrentRecipient();
+            const buf = document.getElementById('gmailRichBuffer');
+            buf.innerHTML = buildGmailTableHtml(rec);
+
+            try {
+                const range = document.createRange();
+                range.selectNodeContents(buf);
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                document.execCommand('copy');
+                sel.removeAllRanges();
+                notifyToast('📋', `Postal copiada para ${getShortDisplayName(rec.name)}`, 'Ve a Gmail → Redactar y pega con Ctrl+V (o Cmd+V).');
+            } catch (err) {
+                notifyToast('⚠️', 'Error al copiar', 'Usa el código Google Apps Script de abajo.');
+            }
+        }
+
+        function copyIndividualGiftLink() {
+            const rec = getCurrentRecipient();
+            const link = buildGiftUrlForRecipient(rec);
+            copyPlainText(link);
+            notifyToast('🔗', `Link 3D copiado para ${getShortDisplayName(rec.name)}`, 'Ábrelo en una pestaña nueva para ver el Modo Regalo sin paneles de edición.');
+        }
+
+        function copyAppsScriptCode() {
+            refreshGmailOutputs();
+            copyPlainText(document.getElementById('outputAppsScript').value);
+            notifyToast('🚀', 'Google Apps Script copiado', 'Pégalo en script.google.com y ejecuta crearBorradoresEnGmail o enviarCorreosATodos.');
+        }
+
+        // =====================================================================
+        // CONTROLES DE PESTAÑAS Y SINCRONIZACIÓN DEL EDITOR
+        // =====================================================================
+        function switchEditorTab(tab) {
+            ['cover', 'message', 'csv', 'gmail'].forEach(t => {
+                document.getElementById('tabPanel_' + t).classList.toggle('hidden', t !== tab);
+                const btn = document.getElementById('tabBtn_' + t);
+                btn.className = t === tab
+                    ? 'py-2.5 px-2 rounded-2xl text-xs font-bold bg-white text-stone-900 shadow-sm transition text-center'
+                    : 'py-2.5 px-2 rounded-2xl text-xs font-semibold text-stone-600 hover:text-stone-900 transition text-center';
+            });
+            if (tab === 'gmail') refreshGmailOutputs();
+        }
+
+        function selectCoverDesign(design) {
+            appState.coverDesign = design;
+
+            // Sugerir textos icónicos y modo de apertura armónico según la tapa elegida
+            if (design === 'crimson') {
+                if (appState.coverTitle === 'Feliz navidad') {
+                    appState.coverTitle = 'Merry & Bright';
+                    document.getElementById('inputCoverTitle').value = 'Merry & Bright';
+                }
+                setHingeMode('book');
+            } else if (design === 'watercolor') {
+                if (appState.coverTitle === 'Merry & Bright') {
+                    appState.coverTitle = 'Feliz navidad';
+                    document.getElementById('inputCoverTitle').value = 'Feliz navidad';
+                }
+                setHingeMode('book');
+            } else if (design === 'forest') {
+                setHingeMode('envelope');
+            }
+
+            ['watercolor', 'crimson', 'forest'].forEach(k => {
+                const b = document.getElementById('designBtn_' + k);
+                b.className = k === design
+                    ? 'w-full flex items-center gap-3.5 p-3 rounded-2xl border-2 border-amber-500 bg-amber-50/50 text-left transition'
+                    : 'w-full flex items-center gap-3.5 p-3 rounded-2xl border border-stone-200 hover:border-stone-400 bg-white text-left transition';
+            });
+
+            renderCardAndOutputs();
+        }
+
+        function setHingeMode(mode) {
+            appState.hingeMode = mode;
+            applyHingeClass();
+
+            const bBook = document.getElementById('hingeBtn_book');
+            const bEnv = document.getElementById('hingeBtn_envelope');
+            if (bBook && bEnv) {
+                bBook.className = mode === 'book'
+                    ? 'py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-amber-500 bg-amber-50 text-stone-900 transition'
+                    : 'py-2.5 px-3 rounded-xl text-xs font-semibold border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition';
+                bEnv.className = mode === 'envelope'
+                    ? 'py-2.5 px-3 rounded-xl text-xs font-bold border-2 border-amber-500 bg-amber-50 text-stone-900 transition'
+                    : 'py-2.5 px-3 rounded-xl text-xs font-semibold border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition';
+            }
+            refreshGmailOutputs();
+        }
+
+        function applyHingeClass() {
+            const shell = document.getElementById('card3dShell');
+            if (!shell) return;
+            shell.classList.toggle('mode-book', appState.hingeMode === 'book');
+            shell.classList.toggle('mode-envelope', appState.hingeMode === 'envelope');
+        }
+
+        function restoreDefaultOccidenteText() {
+            document.getElementById('inputInsideHeader').value = 'DIVISIÓN OCCIDENTE';
+            document.getElementById('inputInsideTitle').value = '¡Felices Fiestas!';
+            document.getElementById('inputInsideBody').value = DEFAULT_OCCIDENTE_MESSAGE;
+            document.getElementById('inputInsideClosing').value = 'Nuestros mejores deseos,';
+            document.getElementById('inputInsideSignature').value = 'División Occidente';
+            document.getElementById('inputInsideDate').value = 'Diciembre 2026';
+            syncEditorInputs();
+            notifyToast('✨', 'Mensaje restaurado', 'Se cargó el borrador oficial de la División Occidente.');
+        }
+
+        function syncEditorInputs() {
+            appState.coverTitle = document.getElementById('inputCoverTitle').value;
+            appState.coverNote = document.getElementById('inputCoverNote').value;
+            appState.coverYear = document.getElementById('inputCoverYear').value;
+            appState.coverFooter = document.getElementById('inputCoverFooter').value;
+
+            appState.greetingStyle = document.getElementById('inputGreetingStyle').value;
+            appState.insideHeader = document.getElementById('inputInsideHeader').value;
+            appState.insideTitle = document.getElementById('inputInsideTitle').value;
+            appState.insideBody = document.getElementById('inputInsideBody').value;
+            appState.insideClosing = document.getElementById('inputInsideClosing').value;
+            appState.insideSignature = document.getElementById('inputInsideSignature').value;
+            appState.insideDate = document.getElementById('inputInsideDate').value;
+
+            renderCsvTable();
+            renderCardAndOutputs();
+        }
+
+        function renderCardAndOutputs() {
+            const rec = getCurrentRecipient();
+
+            const nameEl = document.getElementById('stageRecipientName');
+            const genEl = document.getElementById('stageRecipientGender');
+            const salEl = document.getElementById('stageRecipientSalutation');
+            if (nameEl) nameEl.textContent = rec.name;
+            if (genEl) genEl.textContent = rec.gender;
+            if (salEl) salEl.textContent = computeSalutation(rec);
+
+            document.getElementById('cardFaceFront').innerHTML = buildCoverFrontHtml(rec);
+            document.getElementById('cardFaceBack').innerHTML = buildCoverBackHtml(rec);
+            document.getElementById('cardInsidePanel').innerHTML = buildInsideLetterHtml(rec);
+
+            if (!appState.isUrlGiftMode) {
+                refreshGmailOutputs();
+            }
+        }
+
+        function copyPlainText(str) {
+            const ta = document.createElement('textarea');
+            ta.value = str;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(ta);
+        }
+
+        let toastTimer = null;
+        function notifyToast(icon, title, desc) {
+            const banner = document.getElementById('toastBanner');
+            document.getElementById('toastIcon').textContent = icon;
+            document.getElementById('toastTitle').textContent = title;
+            document.getElementById('toastDesc').textContent = desc;
+            banner.classList.remove('translate-y-28', 'opacity-0');
+            banner.classList.add('translate-y-0', 'opacity-100');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                banner.classList.add('translate-y-28', 'opacity-0');
+                banner.classList.remove('translate-y-0', 'opacity-100');
+            }, 4500);
+        }
+
+        window.onload = function() {
+            // Detectar si se abrió un enlace de destinatario #c=... para mostrar solo el Modo Regalo 3D
+            if (!checkHashGiftModeOnLoad()) {
+                parseCsvData();
+            }
+        };
+    </script>
+
+
+      <script>
+        (function() {
+          // The root element's background fills the whole page. As in CSS,
+          // the body's background is used when the root element has none.
+          function getPageBackgroundColor() {
+            var docStyle = window.getComputedStyle(document.documentElement);
+            var color = docStyle.backgroundColor;
+            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
+                docStyle.backgroundImage === 'none' && document.body) {
+              color = window.getComputedStyle(document.body).backgroundColor;
+            }
+            return color || '';
+          }
+
+          var lastReportedColor = '';
+          function reportBackgroundColor() {
+            try {
+              var color = getPageBackgroundColor();
+              if (color === lastReportedColor) return;
+              lastReportedColor = color;
+              window.parent.postMessage({
+                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
+                backgroundColor: color
+              }, '*');
+            } catch (e) {}
+          }
+
+          // The page background usually changes through an attribute on html
+          // or body (for example a theme class), a style sheet in head, or the
+          // system color scheme.
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(reportBackgroundColor);
+            observer.observe(document.documentElement, {attributes: true});
+            if (document.body) {
+              observer.observe(document.body, {attributes: true});
+            }
+            if (document.head) {
+              observer.observe(document.head, {
+                attributes: true,
+                childList: true,
+                subtree: true,
+                characterData: true
+              });
+            }
+          }
+          var colorSchemeQuery =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
+            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
+          }
+          window.addEventListener('load', reportBackgroundColor);
+          window.addEventListener('transitionend', reportBackgroundColor);
+          window.addEventListener('animationend', reportBackgroundColor);
+          reportBackgroundColor();
+        })();
+      </script>
+    </body></html>

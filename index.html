@@ -1,769 +1,6 @@
 <!DOCTYPE html>
-<html lang="es"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
+<html lang="es">
+<head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Estudio de Postales Interactivas 3D — Staff Occidente</title>
@@ -771,8 +8,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts: Caveat, Pacifico, Cormorant Garamond, Playfair Display y Plus Jakarta Sans -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&amp;family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&amp;family=Pacifico&amp;family=Playfair+Display:ital,wght@0,600;0,700;1,400&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=Pacifico&family=Playfair+Display:ital,wght@0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         :root {
             --terracotta: #b24c10;
@@ -985,7 +222,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             background: #ffffff;
         }
     </style>
-<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.inset-3{inset:0.75rem}.inset-4{inset:1rem}.bottom-5{bottom:1.25rem}.right-5{right:1.25rem}.top-0{top:0px}.-bottom-12{bottom:-3rem}.-left-10{left:-2.5rem}.-right-10{right:-2.5rem}.-top-10{top:-2.5rem}.bottom-2{bottom:0.5rem}.left-3{left:0.75rem}.right-4{right:1rem}.top-2{top:0.5rem}.z-10{z-index:10}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.col-span-2{grid-column:span 2 / span 2}.col-span-5{grid-column:span 5 / span 5}.col-span-7{grid-column:span 7 / span 7}.mx-auto{margin-left:auto;margin-right:auto}.my-auto{margin-top:auto;margin-bottom:auto}.my-3\.5{margin-top:0.875rem;margin-bottom:0.875rem}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.mb-2\.5{margin-bottom:0.625rem}.mb-4{margin-bottom:1rem}.ml-auto{margin-left:auto}.mt-0\.5{margin-top:0.125rem}.mt-5{margin-top:1.25rem}.mb-0\.5{margin-bottom:0.125rem}.mb-1\.5{margin-bottom:0.375rem}.mb-3{margin-bottom:0.75rem}.mb-3\.5{margin-bottom:0.875rem}.mt-3{margin-top:0.75rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-14{height:3.5rem}.h-7{height:1.75rem}.h-3\.5{height:0.875rem}.h-36{height:9rem}.h-40{height:10rem}.h-48{height:12rem}.h-52{height:13rem}.h-\[2px\]{height:2px}.h-auto{height:auto}.h-full{height:100%}.max-h-60{max-height:15rem}.max-h-\[calc\(100vh-185px\)\]{max-height:calc(100vh - 185px)}.min-h-\[740px\]{min-height:740px}.min-h-screen{min-height:100vh}.min-h-\[625px\]{min-height:625px}.w-10{width:2.5rem}.w-12{width:3rem}.w-full{width:100%}.w-3\.5{width:0.875rem}.w-36{width:9rem}.w-44{width:11rem}.w-48{width:12rem}.w-52{width:13rem}.min-w-\[180px\]{min-width:180px}.max-w-\[1460px\]{max-width:1460px}.max-w-\[165px\]{max-width:165px}.max-w-md{max-width:28rem}.max-w-\[240px\]{max-width:240px}.flex-1{flex:1 1 0%}.flex-shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.translate-y-28{--tw-translate-y:7rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-3\.5{gap:0.875rem}.gap-6{gap:1.5rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-stone-100 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(245 245 244 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-xl{border-radius:0.75rem}.rounded-lg{border-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-300\/25{border-color:rgb(252 211 77 / 0.25)}.border-amber-300\/30{border-color:rgb(252 211 77 / 0.3)}.border-amber-300\/80{border-color:rgb(252 211 77 / 0.8)}.border-amber-400{--tw-border-opacity:1;border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.border-amber-400\/25{border-color:rgb(251 191 36 / 0.25)}.border-amber-400\/30{border-color:rgb(251 191 36 / 0.3)}.border-amber-400\/50{border-color:rgb(251 191 36 / 0.5)}.border-amber-400\/60{border-color:rgb(251 191 36 / 0.6)}.border-amber-400\/70{border-color:rgb(251 191 36 / 0.7)}.border-amber-500{--tw-border-opacity:1;border-color:rgb(245 158 11 / var(--tw-border-opacity, 1))}.border-amber-500\/25{border-color:rgb(245 158 11 / 0.25)}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-950{--tw-border-opacity:1;border-color:rgb(2 44 34 / var(--tw-border-opacity, 1))}.border-red-950{--tw-border-opacity:1;border-color:rgb(69 10 10 / var(--tw-border-opacity, 1))}.border-stone-200{--tw-border-opacity:1;border-color:rgb(231 229 228 / var(--tw-border-opacity, 1))}.border-stone-200\/90{border-color:rgb(231 229 228 / 0.9)}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.border-stone-600{--tw-border-opacity:1;border-color:rgb(87 83 78 / var(--tw-border-opacity, 1))}.border-stone-800{--tw-border-opacity:1;border-color:rgb(41 37 36 / var(--tw-border-opacity, 1))}.border-white\/30{border-color:rgb(255 255 255 / 0.3)}.border-\[\#e5dac9\]{--tw-border-opacity:1;border-color:rgb(229 218 201 / var(--tw-border-opacity, 1))}.border-amber-200\/90{border-color:rgb(253 230 138 / 0.9)}.border-amber-300\/70{border-color:rgb(252 211 77 / 0.7)}.border-amber-800\/20{border-color:rgb(146 64 14 / 0.2)}.bg-amber-200\/70{background-color:rgb(253 230 138 / 0.7)}.bg-amber-200\/80{background-color:rgb(253 230 138 / 0.8)}.bg-amber-400\/15{background-color:rgb(251 191 36 / 0.15)}.bg-amber-400\/20{background-color:rgb(251 191 36 / 0.2)}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-amber-50\/50{background-color:rgb(255 251 235 / 0.5)}.bg-amber-50\/70{background-color:rgb(255 251 235 / 0.7)}.bg-amber-50\/80{background-color:rgb(255 251 235 / 0.8)}.bg-black\/35{background-color:rgb(0 0 0 / 0.35)}.bg-black\/45{background-color:rgb(0 0 0 / 0.45)}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-red-100{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.bg-red-800{--tw-bg-opacity:1;background-color:rgb(153 27 27 / var(--tw-bg-opacity, 1))}.bg-stone-100{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.bg-stone-50{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-stone-900{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.bg-stone-950{--tw-bg-opacity:1;background-color:rgb(12 10 9 / var(--tw-bg-opacity, 1))}.bg-transparent{background-color:transparent}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/10{background-color:rgb(255 255 255 / 0.1)}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-\[\#b24c10\]\/60{background-color:rgb(178 76 16 / 0.6)}.bg-\[\#efe6d8\]{--tw-bg-opacity:1;background-color:rgb(239 230 216 / var(--tw-bg-opacity, 1))}.bg-\[\#fbf7f0\]{--tw-bg-opacity:1;background-color:rgb(251 247 240 / var(--tw-bg-opacity, 1))}.bg-amber-100\/80{background-color:rgb(254 243 199 / 0.8)}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-amber-400{--tw-gradient-from:#fbbf24 var(--tw-gradient-from-position);--tw-gradient-to:rgb(251 191 36 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-700{--tw-gradient-from:#047857 var(--tw-gradient-from-position);--tw-gradient-to:rgb(4 120 87 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-red-800{--tw-gradient-from:#991b1b var(--tw-gradient-from-position);--tw-gradient-to:rgb(153 27 27 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-700{--tw-gradient-from:#b45309 var(--tw-gradient-from-position);--tw-gradient-to:rgb(180 83 9 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-emerald-900{--tw-gradient-to:rgb(6 78 59 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #064e3b var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-yellow-400{--tw-gradient-to:rgb(250 204 21 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #facc15 var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-yellow-600{--tw-gradient-to:rgb(202 138 4 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #ca8a04 var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-amber-500{--tw-gradient-to:#f59e0b var(--tw-gradient-to-position)}.to-rose-700{--tw-gradient-to:#be123c var(--tw-gradient-to-position)}.to-stone-900{--tw-gradient-to:#1c1917 var(--tw-gradient-to-position)}.to-amber-700{--tw-gradient-to:#b45309 var(--tw-gradient-to-position)}.p-1\.5{padding:0.375rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-7{padding:1.75rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-7{padding-left:1.75rem;padding-right:1.75rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.px-12{padding-left:3rem;padding-right:3rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-10{padding-top:2.5rem;padding-bottom:2.5rem}.pt-0\.5{padding-top:0.125rem}.pr-1{padding-right:0.25rem}.pt-2{padding-top:0.5rem}.pt-3\.5{padding-top:0.875rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.font-serif{font-family:ui-serif, Georgia, Cambria, "Times New Roman", Times, serif}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-\[8px\]{font-size:8px}.text-\[9px\]{font-size:9px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-2xl{font-size:1.5rem;line-height:2rem}.text-5xl{font-size:3rem;line-height:1}.text-\[15\.5px\]{font-size:15.5px}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.italic{font-style:italic}.leading-relaxed{line-height:1.625}.leading-\[0\.95\]{line-height:0.95}.leading-\[1\.72\]{line-height:1.72}.leading-none{line-height:1}.tracking-\[0\.22em\]{letter-spacing:0.22em}.tracking-tight{letter-spacing:-0.025em}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.tracking-\[0\.16em\]{letter-spacing:0.16em}.tracking-\[0\.24em\]{letter-spacing:0.24em}.tracking-\[0\.26em\]{letter-spacing:0.26em}.text-amber-200{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.text-amber-200\/90{color:rgb(253 230 138 / 0.9)}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-emerald-200\/70{color:rgb(167 243 208 / 0.7)}.text-emerald-200\/80{color:rgb(167 243 208 / 0.8)}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-red-900{--tw-text-opacity:1;color:rgb(127 29 29 / var(--tw-text-opacity, 1))}.text-rose-300{--tw-text-opacity:1;color:rgb(253 164 175 / var(--tw-text-opacity, 1))}.text-rose-700{--tw-text-opacity:1;color:rgb(190 18 60 / var(--tw-text-opacity, 1))}.text-stone-100{--tw-text-opacity:1;color:rgb(245 245 244 / var(--tw-text-opacity, 1))}.text-stone-200{--tw-text-opacity:1;color:rgb(231 229 228 / var(--tw-text-opacity, 1))}.text-stone-400{--tw-text-opacity:1;color:rgb(168 162 158 / var(--tw-text-opacity, 1))}.text-stone-50{--tw-text-opacity:1;color:rgb(250 250 249 / var(--tw-text-opacity, 1))}.text-stone-500{--tw-text-opacity:1;color:rgb(120 113 108 / var(--tw-text-opacity, 1))}.text-stone-600{--tw-text-opacity:1;color:rgb(87 83 78 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-stone-800{--tw-text-opacity:1;color:rgb(41 37 36 / var(--tw-text-opacity, 1))}.text-stone-900{--tw-text-opacity:1;color:rgb(28 25 23 / var(--tw-text-opacity, 1))}.text-stone-950{--tw-text-opacity:1;color:rgb(12 10 9 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-\[\#b24c10\]{--tw-text-opacity:1;color:rgb(178 76 16 / var(--tw-text-opacity, 1))}.text-\[\#b24c10\]\/75{color:rgb(178 76 16 / 0.75)}.text-amber-800\/80{color:rgb(146 64 14 / 0.8)}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.opacity-0{opacity:0}.opacity-45{opacity:0.45}.opacity-85{opacity:0.85}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-inner{--tw-shadow:inset 0 2px 4px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:inset 0 2px 4px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-amber-500\/20{--tw-shadow-color:rgb(245 158 11 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-black\/40{--tw-shadow-color:rgb(0 0 0 / 0.4);--tw-shadow:var(--tw-shadow-colored)}.drop-shadow-sm{--tw-drop-shadow:drop-shadow(0 1px 1px rgb(0 0 0 / 0.05));filter:var(--tw-blur) var(--tw-brightness) var(--tw-contrast) var(--tw-grayscale) var(--tw-hue-rotate) var(--tw-invert) var(--tw-saturate) var(--tw-sepia) var(--tw-drop-shadow)}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.selection\:bg-amber-200 *::selection{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.selection\:text-amber-950 *::selection{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.selection\:bg-amber-200::selection{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.selection\:text-amber-950::selection{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.hover\:border-emerald-600:hover{--tw-border-opacity:1;border-color:rgb(5 150 105 / var(--tw-border-opacity, 1))}.hover\:border-red-400:hover{--tw-border-opacity:1;border-color:rgb(248 113 113 / var(--tw-border-opacity, 1))}.hover\:bg-amber-100:hover{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-500:hover{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-100:hover{--tw-bg-opacity:1;background-color:rgb(245 245 244 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-200:hover{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-700:hover{--tw-bg-opacity:1;background-color:rgb(68 64 60 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-800:hover{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.hover\:bg-white\/20:hover{background-color:rgb(255 255 255 / 0.2)}.hover\:bg-white\/25:hover{background-color:rgb(255 255 255 / 0.25)}.hover\:bg-\[\#e5d8c3\]:hover{--tw-bg-opacity:1;background-color:rgb(229 216 195 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-50:hover{--tw-bg-opacity:1;background-color:rgb(250 250 249 / var(--tw-bg-opacity, 1))}.hover\:from-amber-300:hover{--tw-gradient-from:#fcd34d var(--tw-gradient-from-position);--tw-gradient-to:rgb(252 211 77 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:from-red-900:hover{--tw-gradient-from:#7f1d1d var(--tw-gradient-from-position);--tw-gradient-to:rgb(127 29 29 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.hover\:to-rose-800:hover{--tw-gradient-to:#9f1239 var(--tw-gradient-to-position)}.hover\:to-yellow-400:hover{--tw-gradient-to:#facc15 var(--tw-gradient-to-position)}.hover\:text-amber-950:hover{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.hover\:text-black:hover{--tw-text-opacity:1;color:rgb(0 0 0 / var(--tw-text-opacity, 1))}.hover\:text-stone-900:hover{--tw-text-opacity:1;color:rgb(28 25 23 / var(--tw-text-opacity, 1))}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-amber-500:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(245 158 11 / var(--tw-ring-opacity, 1))}.active\:scale-95:active{--tw-scale-x:.95;--tw-scale-y:.95;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@media (min-width: 640px){.sm\:w-44{width:11rem}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:p-9{padding:2.25rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:px-8{padding-left:2rem;padding-right:2rem}.sm\:px-14{padding-left:3.5rem;padding-right:3.5rem}.sm\:px-3{padding-left:0.75rem;padding-right:0.75rem}.sm\:px-9{padding-left:2.25rem;padding-right:2.25rem}.sm\:py-9{padding-top:2.25rem;padding-bottom:2.25rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-\[13px\]{font-size:13px}.sm\:text-\[16\.5px\]{font-size:16.5px}.sm\:text-\[21px\]{font-size:21px}.sm\:text-\[31px\]{font-size:31px}.sm\:text-\[58px\]{font-size:58px}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}@media (min-width: 768px){.md\:inline-block{display:inline-block}}@media (min-width: 1024px){.lg\:col-span-5{grid-column:span 5 / span 5}.lg\:col-span-7{grid-column:span 7 / span 7}.lg\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}.lg\:overflow-y-auto{overflow-y:auto}}</style></head>
+</head>
 <body class="bg-stone-100 text-stone-800 min-h-screen flex flex-col selection:bg-amber-200 selection:text-amber-950">
 
     <!-- NOTIFICACIÓN FLOTANTE (Sin usar alert/confirm) -->
@@ -1073,7 +310,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                                 </div>
                                 <div class="flex-1">
                                     <div class="flex items-center justify-between">
-                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Pino Dorado &amp; Acuarela</span>
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Pino Dorado & Acuarela</span>
                                         <span class="text-[10px] font-bold bg-amber-200/80 text-amber-950 px-2 py-0.5 rounded-full">Arte 1</span>
                                     </div>
                                     <p class="text-[11px] text-stone-500 mt-0.5">Papel algodón crema, polvo dorado, letra manuscrita <em>Caveat</em> y pino en cinta dorada continua.</p>
@@ -1088,7 +325,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                                 </div>
                                 <div class="flex-1">
                                     <div class="flex items-center justify-between">
-                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Rayas Carmesí "Merry &amp; Bright"</span>
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Rayas Carmesí "Merry & Bright"</span>
                                         <span class="text-[10px] font-bold bg-red-100 text-red-900 px-2 py-0.5 rounded-full">Arte 2</span>
                                     </div>
                                     <p class="text-[11px] text-stone-500 mt-0.5">Franjas carmesí y burdeos, pino nórdico blanco, cursiva <em>Pacifico</em> y óvalo dibujado a mano.</p>
@@ -1102,7 +339,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                                 </div>
                                 <div class="flex-1">
                                     <div class="flex items-center justify-between">
-                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Sobre Real Bosque &amp; Lacre</span>
+                                        <span class="text-xs sm:text-sm font-bold text-stone-900">Sobre Real Bosque & Lacre</span>
                                         <span class="text-[10px] font-bold bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-full">Arte 3</span>
                                     </div>
                                     <p class="text-[11px] text-stone-500 mt-0.5">Sobre verde bosque con solapa triangular superior y sello de lacre en relieve con monograma editable.</p>
@@ -1165,7 +402,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                             <option value="estimado">Formal → "Estimada [Nombre]," (F) | "Estimado [Nombre]," (M) | "Apreciable [Nombre]," (N)</option>
                         </select>
                         <label class="flex items-center gap-2 text-xs font-semibold text-amber-950 cursor-pointer pt-0.5">
-                            <input type="checkbox" id="inputFirstNameOnly" checked="checked" onchange="syncEditorInputs()" class="rounded border-amber-400 text-amber-600 focus:ring-amber-500">
+                            <input type="checkbox" id="inputFirstNameOnly" checked onchange="syncEditorInputs()" class="rounded border-amber-400 text-amber-600 focus:ring-amber-500">
                             <span>Saludar solo con Primer Nombre (ej. "Yahir Nuñez" → "Querido Yahir,")</span>
                         </label>
                     </div>
@@ -1234,7 +471,10 @@ Carlos Alberto Ruiz, carlos.ruiz@ejemplo.com, Masculino
 Sofía Hernández, sofia.hernandez@ejemplo.com, Femenino
 Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
 
-                    <div id="csvStatusPill" class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between"><span>✅ 5 destinatarios (5 con correo válido)</span><span class="text-[11px] text-emerald-700">Clic para previsualizar</span></div>
+                    <div id="csvStatusPill" class="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-center justify-between">
+                        <span>✅ 5 destinatarios detectados</span>
+                        <span class="text-[11px] text-emerald-700">Clic en una fila para ver su carta →</span>
+                    </div>
 
                     <div class="border border-stone-200 rounded-2xl overflow-hidden max-h-60 overflow-y-auto">
                         <table class="w-full text-left border-collapse text-xs">
@@ -1245,77 +485,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                                     <th class="py-2 px-3 font-bold text-right">Link 3D</th>
                                 </tr>
                             </thead>
-                            <tbody id="csvTableBody" class="divide-y divide-stone-100 bg-white">
-                <tr onclick="selectRecipientIndex(0)" class="cursor-pointer transition bg-amber-50">
-                    <td class="py-2 px-3">
-                        <div class="font-bold text-stone-900">● Yahir Nuñez Servin</div>
-                        <div class="text-[11px] text-stone-500">yahir.nunez@ejemplo.com</div>
-                    </td>
-                    <td class="py-2 px-2">
-                        <span class="text-[11px] font-semibold text-amber-900">Querido Yahir,</span>
-                    </td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(0); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
-                            🔗 Link
-                        </button>
-                    </td>
-                </tr>
-                <tr onclick="selectRecipientIndex(1)" class="cursor-pointer transition hover:bg-stone-50">
-                    <td class="py-2 px-3">
-                        <div class="font-bold text-stone-900">María Fernanda López</div>
-                        <div class="text-[11px] text-stone-500">maria.lopez@ejemplo.com</div>
-                    </td>
-                    <td class="py-2 px-2">
-                        <span class="text-[11px] font-semibold text-amber-900">Querida María Fernanda,</span>
-                    </td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(1); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
-                            🔗 Link
-                        </button>
-                    </td>
-                </tr>
-                <tr onclick="selectRecipientIndex(2)" class="cursor-pointer transition hover:bg-stone-50">
-                    <td class="py-2 px-3">
-                        <div class="font-bold text-stone-900">Carlos Alberto Ruiz</div>
-                        <div class="text-[11px] text-stone-500">carlos.ruiz@ejemplo.com</div>
-                    </td>
-                    <td class="py-2 px-2">
-                        <span class="text-[11px] font-semibold text-amber-900">Querido Carlos,</span>
-                    </td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(2); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
-                            🔗 Link
-                        </button>
-                    </td>
-                </tr>
-                <tr onclick="selectRecipientIndex(3)" class="cursor-pointer transition hover:bg-stone-50">
-                    <td class="py-2 px-3">
-                        <div class="font-bold text-stone-900">Sofía Hernández</div>
-                        <div class="text-[11px] text-stone-500">sofia.hernandez@ejemplo.com</div>
-                    </td>
-                    <td class="py-2 px-2">
-                        <span class="text-[11px] font-semibold text-amber-900">Querida Sofía,</span>
-                    </td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(3); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
-                            🔗 Link
-                        </button>
-                    </td>
-                </tr>
-                <tr onclick="selectRecipientIndex(4)" class="cursor-pointer transition hover:bg-stone-50">
-                    <td class="py-2 px-3">
-                        <div class="font-bold text-stone-900">Alex Rivera</div>
-                        <div class="text-[11px] text-stone-500">alex.rivera@ejemplo.com</div>
-                    </td>
-                    <td class="py-2 px-2">
-                        <span class="text-[11px] font-semibold text-amber-900">Con mucho aprecio, Alex:</span>
-                    </td>
-                    <td class="py-2 px-3 text-right">
-                        <button type="button" onclick="event.stopPropagation(); selectRecipientIndex(4); copyIndividualGiftLink();" class="text-[11px] font-bold bg-stone-900 hover:bg-stone-700 text-amber-300 px-2.5 py-1 rounded-lg transition">
-                            🔗 Link
-                        </button>
-                    </td>
-                </tr></tbody>
+                            <tbody id="csvTableBody" class="divide-y divide-stone-100 bg-white"></tbody>
                         </table>
                     </div>
                 </div>
@@ -1332,47 +502,47 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                                 ⬇ Descargar index.html
                             </button>
                         </div>
-                        <input type="url" id="inputGithubPagesUrl" placeholder="https://tu-usuario.github.io/postal-occidente/" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-amber-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium" value="">
-                        <div id="githubUrlWarning" class="text-[11px] font-semibold text-amber-900 bg-amber-200/70 border border-amber-400/70 px-3 py-1.5 rounded-xl">
-                            ⚠️ Pega arriba tu URL pública <code class="font-bold">https://...github.io/...</code> antes de copiar el Apps Script para que los botones abran en cualquier celular o computadora.
-                        </div>
-                    </div>
-
-                    <!-- Paso 2: Nombre del Remitente + Medallón Copo de Nieve -->
+                        <input type="url" id="inputGithubPagesUrl" placeholder="https://tu-usuario.github.io/postal-occidente/" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-amber-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-medium">
+                        <div id="githubUrlWarning" class="hidden text-[11px] font-semibold text-amber-900 bg-amber-200/70 border border-amber-400/70 px-3 py-1.5 rounded-xl">
+                    <!-- Paso 2: Nombre del Remitente + CC Opcional -->
                     <div class="p-3.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-3">
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <div>
-                                <label class="block text-xs font-bold text-stone-700 mb-1">2. Nombre del Remitente</label>
+                                <label class="block text-xs font-bold text-stone-700 mb-1">2. Nombre del Remitente (<code class="text-[10px]">name</code>)</label>
                                 <input type="text" id="inputSenderName" value="Staff Occidente" oninput="refreshGmailOutputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-bold">
                             </div>
                             <div>
-                                <label class="block text-xs font-bold text-stone-700 mb-1">Medallón Superior Postal</label>
-                                <select id="inputEmailEmblem" onchange="refreshGmailOutputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
-                                    <option value="snowflake">❄ Copo de Nieve (❄)</option>
-                                    <option value="star">✦ Estrella Dorada (✦)</option>
-                                    <option value="none">Sin ícono superior</option>
-                                </select>
+                                <label class="block text-xs font-bold text-stone-700 mb-1">Con copia (<code class="text-[10px]">ccFinal</code> opcional)</label>
+                                <input type="text" id="inputEmailCc" value="" placeholder="correo1@empresa.com, correo2@..." oninput="refreshGmailOutputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
                             </div>
                         </div>
+                        <div>
+                            <label class="block text-xs font-bold text-stone-700 mb-1">Adorno Superior en el Correo</label>
+                            <select id="inputEmailEmblem" onchange="refreshGmailOutputs()" class="w-full text-xs px-3 py-2 rounded-xl border border-stone-300 bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
+                                <option value="none" selected>Sin ícono ni emojis (Limpio — Recomendado)</option>
+                                <option value="snowflake">Copo de Nieve minimalista (&#10052;)</option>
+                                <option value="star">Estrella Dorada minimalista (&#10022;)</option>
+                            </select>
+                        </div>
                         <p class="text-[11px] text-stone-500 leading-relaxed bg-white p-2.5 rounded-xl border border-stone-200">
-                            💡 <strong>Sobre el remitente y la foto circular de Gmail:</strong> Con <code class="font-bold text-stone-700">name: "Staff Occidente"</code> el correo llegará a nombre de <strong>Staff Occidente</strong>. El avatar circular junto a tu dirección depende directamente de la foto de perfil de tu cuenta de Google Workspace (ningún script puede cambiar ese círculo por correo individual), por lo que agregamos un elegante <strong>medallón circular con copo de nieve ❄</strong> en la cabecera de la postal y blindamos la codificación en ASCII puro para evitar cualquier símbolo <code class="text-rose-700"></code>.
+                            💡 <strong>Importante para que salga "Staff Occidente":</strong> Ejecuta directamente <code class="font-bold text-stone-800">enviarCorreosATodos()</code> desde Apps Script. Cuando envías con <code class="font-bold text-stone-800">GmailApp.sendEmail(..., { name: "Staff Occidente" })</code>, Gmail respeta ese nombre de remitente (en cambio, si abres un borrador y lo envías manualmente desde Gmail web, Gmail suele reemplazarlo por tu nombre personal).
                         </p>
                     </div>
 
                     <div>
                         <label class="block text-xs font-bold text-stone-700 mb-1">3. Asunto del Correo en Gmail</label>
-                        <input type="text" id="inputEmailSubject" value="❄ {{PrimerNombre}}, tenemos una postal especial para ti — Staff Occidente" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
+                        <input type="text" id="inputEmailSubject" value="{{PrimerNombre}}, tenemos una postal especial para ti — Staff Occidente" oninput="refreshGmailOutputs()" class="w-full text-xs px-3.5 py-2 rounded-xl border border-stone-300 focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold">
                     </div>
 
                     <!-- Envío Individual Rápido -->
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <button type="button" onclick="copyVisualCardForGmail()" class="py-3 px-3.5 rounded-2xl bg-gradient-to-r from-red-800 to-rose-700 hover:from-red-900 hover:to-rose-800 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2">
-                            <span>❄</span>
+                            <span>✉️</span>
                             <span>Copiar Postal Visual (Gmail)</span>
                         </button>
                         <button type="button" onclick="copyIndividualGiftLink()" class="py-3 px-3.5 rounded-2xl bg-stone-900 hover:bg-stone-800 text-amber-300 font-bold text-xs shadow-md transition flex items-center justify-center gap-2">
                             <span>🔗</span>
-                            <span id="copyIndividualLinkLabel">Copiar Enlace 3D de Yahir</span>
+                            <span id="copyIndividualLinkLabel">Copiar Enlace 3D Actual</span>
                         </button>
                     </div>
 
@@ -1387,7 +557,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                                 📋 Copiar Código Apps Script
                             </button>
                         </div>
-                        <textarea id="outputAppsScript" readonly="" rows="8" class="w-full font-mono text-[11px] bg-stone-950 text-emerald-300 p-3 rounded-xl border border-stone-800 focus:outline-none leading-relaxed"></textarea>
+                        <textarea id="outputAppsScript" readonly rows="8" class="w-full font-mono text-[11px] bg-stone-950 text-emerald-300 p-3 rounded-xl border border-stone-800 focus:outline-none leading-relaxed"></textarea>
                         <p class="text-[11px] text-stone-400 leading-relaxed">
                             Pégalo en <a href="https://script.google.com" target="_blank" rel="noopener" class="underline text-amber-300 font-semibold">script.google.com</a>, elige arriba <code class="text-white">crearBorradoresEnGmail</code> para revisarlos primero o <code class="text-white">enviarCorreosATodos</code> y haz clic en <strong>Ejecutar</strong>.
                         </p>
@@ -1415,7 +585,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                         </button>
                         <div class="px-1.5 min-w-[180px]">
                             <div class="flex items-center gap-1.5">
-                                <select id="stageRecipientDropdown" onchange="selectRecipientIndex(Number(this.value))" class="bg-transparent text-xs font-bold text-amber-200 focus:outline-none cursor-pointer max-w-[165px] truncate"><option value="0" selected="" class="text-stone-900 bg-white">Yahir Nuñez Servin</option><option value="1" class="text-stone-900 bg-white">María Fernanda López</option><option value="2" class="text-stone-900 bg-white">Carlos Alberto Ruiz</option><option value="3" class="text-stone-900 bg-white">Sofía Hernández</option><option value="4" class="text-stone-900 bg-white">Alex Rivera</option></select>
+                                <select id="stageRecipientDropdown" onchange="selectRecipientIndex(Number(this.value))" class="bg-transparent text-xs font-bold text-amber-200 focus:outline-none cursor-pointer max-w-[165px] truncate"></select>
                                 <span id="stageRecipientGender" class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/30">M</span>
                             </div>
                             <p id="stageRecipientSalutation" class="text-[11px] text-emerald-200/80 truncate">Querido Yahir,</p>
@@ -1441,178 +611,12 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
                     <div id="card3dShell" class="card-3d-shell mode-book">
 
                         <!-- PLIEGO INTERIOR REVELADO -->
-                        <div id="cardInsidePanel" class="card-inside-panel">
-            <div class="spine-crease-shadow"></div>
-            <div class="relative w-full min-h-[625px] bg-[#fbf7f0] px-6 sm:px-9 py-8 sm:py-9 flex flex-col justify-between">
-                <!-- Marco punteado terracota (#b24c10) -->
-                <div class="absolute inset-3 rounded-xl pointer-events-none" style="border: 2px dashed #b24c10;"></div>
-
-                <!-- 1) Encabezado DIVISIÓN OCCIDENTE directo (sin cuadrito de pino) + 2) ¡Felices Fiestas! + 3) Separador con rombo -->
-                <div class="relative z-10 text-center pt-2">
-                    <p class="text-[11px] font-extrabold tracking-[0.26em] uppercase mb-1.5" style="color: #b24c10;">
-                        DIVISIÓN OCCIDENTE
-                    </p>
-                    <h1 class="text-2xl sm:text-[31px] font-bold text-stone-900" style="font-family: 'Playfair Display', Georgia, serif;">
-                        ¡Felices Fiestas!
-                    </h1>
-                    <div class="flex items-center justify-center gap-2.5 my-3.5">
-                        <span class="inline-block w-12 h-[2px] bg-[#b24c10]/60"></span>
-                        <span class="text-xs font-bold leading-none" style="color: #b24c10;">✦</span>
-                        <span class="inline-block w-12 h-[2px] bg-[#b24c10]/60"></span>
-                    </div>
-                </div>
-
-                <!-- 4) Saludo personalizado según género + 5) Mensaje División Occidente -->
-                <div class="relative z-10 my-auto px-2 sm:px-3 text-center">
-                    <p class="text-lg sm:text-[21px] font-bold text-stone-900 mb-3.5" style="font-family: 'Playfair Display', Georgia, serif;">
-                        Querido Yahir,
-                    </p>
-                    <p class="mb-3.5 text-[15.5px] sm:text-[16.5px] leading-[1.72] text-stone-800" style="font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600;">De parte de la División Occidente, queremos detenernos para agradecer los momentos compartidos y todo el apoyo brindado durante este año. Te deseamos días llenos de serenidad, alegría y buena compañía.</p><p class="mb-3.5 text-[15.5px] sm:text-[16.5px] leading-[1.72] text-stone-800" style="font-family: 'Cormorant Garamond', Georgia, serif; font-weight: 600;">Que el año nuevo 2027 venga cargado de salud, nuevos proyectos e ilusión para ti y todos los tuyos.</p>
-                </div>
-
-                <!-- 6) Regla sutil + 7) Despedida + 8) Firma Staff Occidente + 9) Fecha + 10) Único botón Cerrar carta -->
-                <div class="relative z-10 text-center pt-3.5 border-t border-[#e5dac9]">
-                    <p class="text-sm italic text-stone-700 mb-0.5" style="font-family: 'Cormorant Garamond', Georgia, serif;">
-                        Nuestros mejores deseos,
-                    </p>
-                    <p class="text-lg sm:text-xl font-extrabold" style="font-family: 'Playfair Display', Georgia, serif; color: #b24c10;">
-                        Staff Occidente
-                    </p>
-                    <p class="text-[11px] tracking-[0.16em] text-stone-500 mt-0.5 font-medium">
-                        Diciembre 2026
-                    </p>
-                    <div class="mt-3">
-                        <button type="button" onclick="setCardOpen(false)" class="inline-flex items-center gap-1.5 text-xs font-bold text-[#b24c10] hover:text-stone-900 bg-[#efe6d8] hover:bg-[#e5d8c3] px-4 py-1.5 rounded-full transition shadow-sm">
-                            
-            <svg viewBox="0 0 20 20" class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-                <rect x="2.5" y="4.5" width="15" height="11" rx="2"></rect>
-                <path d="M3 5.5L10 10.5L17 5.5"></path>
-            </svg>
-                            <span>Cerrar carta</span>
-                        </button>
-                    </div>
-                </div>
-            </div></div>
+                        <div id="cardInsidePanel" class="card-inside-panel"></div>
 
                         <!-- TAPA FRONTAL ARTÍSTICA + REVERSO -->
                         <div id="cardCoverHinge" class="card-cover-hinge" onclick="handleCardCoverClick()">
-                            <div id="cardFaceFront" class="card-face-front">
-                <div class="w-full h-full paper-cotton relative flex flex-col justify-between p-7 sm:p-9 select-none border border-amber-200/90">
-                    <!-- Manchas suaves de acuarela y salpicaduras de polvo dorado en esquinas -->
-                    <div class="absolute -top-10 -right-10 w-48 h-48 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(232,199,118,0.28) 0%, transparent 70%);"></div>
-                    <div class="absolute -bottom-12 -left-10 w-52 h-52 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(226,188,98,0.24) 0%, transparent 70%);"></div>
-                    <svg class="absolute top-2 right-4 w-44 h-36 pointer-events-none opacity-85" viewBox="0 0 180 140">
-                        <circle cx="95" cy="18" r="3" fill="#c99b2c"></circle><circle cx="118" cy="30" r="2" fill="#d4af37"></circle>
-                        <circle cx="76" cy="38" r="2.2" fill="#dfc062"></circle><circle cx="142" cy="20" r="2.8" fill="#b8891e"></circle>
-                        <circle cx="128" cy="52" r="1.6" fill="#c99b2c"></circle><circle cx="62" cy="16" r="1.8" fill="#d4af37"></circle>
-                        <circle cx="154" cy="44" r="2.1" fill="#d4af37"></circle><circle cx="105" cy="46" r="1.4" fill="#b8891e"></circle>
-                    </svg>
-                    <svg class="absolute bottom-2 left-3 w-44 h-40 pointer-events-none opacity-85" viewBox="0 0 180 150">
-                        <circle cx="24" cy="118" r="3.2" fill="#c99b2c"></circle><circle cx="48" cy="102" r="2.2" fill="#d4af37"></circle>
-                        <circle cx="18" cy="86" r="2.4" fill="#dfc062"></circle><circle cx="70" cy="128" r="2.8" fill="#b8891e"></circle>
-                        <circle cx="38" cy="136" r="1.8" fill="#c99b2c"></circle><circle cx="88" cy="114" r="1.9" fill="#d4af37"></circle>
-                    </svg>
-
-                    <!-- Encabezado discreto -->
-                    <div class="relative z-10 flex items-center justify-between">
-                        <span class="text-[10px] font-extrabold tracking-[0.24em] uppercase text-amber-800/80">DIVISIÓN OCCIDENTE</span>
-                        <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100/80 text-amber-900 border border-amber-300/70">2026 • 2027</span>
-                    </div>
-
-                    <!-- Composición artística: izquierda caligrafía Caveat inclinada + derecha pino cinta dorada -->
-                    <div class="relative z-10 grid grid-cols-12 items-center gap-1 my-auto py-2">
-                        <div class="col-span-7 text-left pr-1">
-                            <h2 style="font-family: 'Caveat', cursive; transform: rotate(-6deg);" class="text-5xl sm:text-[58px] font-bold leading-[0.95] text-stone-900 mb-3">
-                                Feliz navidad
-                            </h2>
-                            <!-- Doble pincelada decorativa beige -->
-                            <svg viewBox="0 0 180 24" class="w-36 h-auto mb-3.5">
-                                <path d="M5 8 Q90 3 172 6" stroke="#e7decb" stroke-width="6.5" stroke-linecap="round" fill="none"></path>
-                                <path d="M9 18 Q94 13 164 16" stroke="#e7decb" stroke-width="5.5" stroke-linecap="round" fill="none"></path>
-                            </svg>
-                            <!-- Nota corta inclinada -->
-                            <p class="text-xs sm:text-[13px] text-stone-700 leading-relaxed font-medium" style="transform: rotate(-3deg);">
-                                Un mensaje especial de gratitud y buenos deseos de parte de Staff Occidente para ti.
-                            </p>
-                        </div>
-                        <div class="col-span-5 flex justify-end">
-                            
-            <svg viewBox="0 0 185 305" class="w-36 sm:w-44 h-auto drop-shadow-sm" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <!-- Estrella artesanal superior de 8 puntas -->
-                <g stroke="#a97f22" stroke-width="4.5" stroke-linecap="round">
-                    <line x1="126" y1="10" x2="126" y2="38"></line>
-                    <line x1="112" y1="24" x2="140" y2="24"></line>
-                    <line x1="116" y1="14" x2="136" y2="34"></line>
-                    <line x1="136" y1="14" x2="116" y2="34"></line>
-                </g>
-                <!-- Cinta dorada continua formando los lazos del pino -->
-                <path d="M126 44
-                         C126 62, 86 76, 90 88
-                         C94 99, 158 76, 158 92
-                         C158 108, 70 118, 74 132
-                         C78 145, 166 122, 166 140
-                         C166 158, 52 166, 56 182
-                         C60 196, 172 172, 172 192
-                         C172 212, 34 216, 38 233
-                         C42 248, 176 226, 176 245
-                         C176 263, 18 254, 22 271
-                         C26 286, 145 276, 178 282" stroke="#c89d3c" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"></path>
-                <!-- Brillo sutil interior sobre la cinta dorada -->
-                <path d="M126 44
-                         C126 62, 86 76, 90 88
-                         C94 99, 158 76, 158 92
-                         C158 108, 70 118, 74 132
-                         C78 145, 166 122, 166 140
-                         C166 158, 52 166, 56 182
-                         C60 196, 172 172, 172 192
-                         C172 212, 34 216, 38 233
-                         C42 248, 176 226, 176 245
-                         C176 263, 18 254, 22 271
-                         C26 286, 145 276, 178 282" stroke="#e5c365" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.75"></path>
-                <!-- Nodos dorados en las curvas -->
-                <circle cx="91" cy="88" r="4.2" fill="#a97f22"></circle>
-                <circle cx="75" cy="132" r="4.5" fill="#a97f22"></circle>
-                <circle cx="57" cy="182" r="4.8" fill="#a97f22"></circle>
-                <circle cx="39" cy="233" r="5" fill="#a97f22"></circle>
-                <circle cx="23" cy="271" r="5.2" fill="#a97f22"></circle>
-                <!-- Tronco inferior redondeado -->
-                <rect x="118" y="285" width="14" height="18" rx="6" fill="#c29638"></rect>
-            </svg>
-                        </div>
-                    </div>
-
-                    <!-- Botón para destapar -->
-                    <div class="relative z-10 pt-2">
-                        <button type="button" onclick="event.stopPropagation(); toggleCard3d();" class="wax-seal-3d w-full py-3 px-5 rounded-full bg-gradient-to-r from-amber-700 via-yellow-600 to-amber-700 text-white font-bold text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 border border-amber-300/70">
-                            <span>Abrir carta para Yahir</span>
-                        </button>
-                    </div>
-                </div></div>
-                            <div id="cardFaceBack" class="card-face-back">
-            <div onclick="event.stopPropagation(); setCardOpen(false);" title="Clic para cerrar la carta" class="w-full h-full flex flex-col items-center justify-center px-12 sm:px-14 py-10 text-center select-none relative cursor-pointer">
-                <div class="absolute inset-4 rounded-xl border border-amber-800/20 pointer-events-none"></div>
-                <div class="relative z-10 flex flex-col items-center justify-center max-w-[240px] mx-auto">
-                    
-            <svg viewBox="0 0 48 48" class="w-10 h-10 text-[#b24c10]/75 mb-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-                <line x1="24" y1="5" x2="24" y2="43"></line>
-                <line x1="7.5" y1="14.5" x2="40.5" y2="33.5"></line>
-                <line x1="40.5" y1="14.5" x2="7.5" y2="33.5"></line>
-                <polyline points="19,10 24,15 29,10"></polyline>
-                <polyline points="19,38 24,33 29,38"></polyline>
-                <polyline points="10,20 16,19.5 14.5,13.5"></polyline>
-                <polyline points="38,28 32,28.5 33.5,34.5"></polyline>
-                <polyline points="33.5,13.5 32,19.5 38,20"></polyline>
-                <polyline points="14.5,34.5 16,28.5 10,28"></polyline>
-                <circle cx="24" cy="24" r="3" fill="#fbf7f0"></circle>
-            </svg>
-                    <p class="text-[11px] font-extrabold tracking-[0.22em] uppercase text-[#b24c10] leading-relaxed mb-1.5 text-center">
-                        DIVISIÓN OCCIDENTE
-                    </p>
-                    <p class="text-sm italic text-stone-600 text-center" style="font-family: 'Cormorant Garamond', Georgia, serif;">
-                        2026 • 2027
-                    </p>
-                </div>
-            </div></div>
+                            <div id="cardFaceFront" class="card-face-front"></div>
+                            <div id="cardFaceBack" class="card-face-back"></div>
                         </div>
 
                     </div>
@@ -1659,8 +663,9 @@ Alex Rivera, alex.rivera@ejemplo.com, N</textarea>
 
             githubPagesUrl: '',
             senderName: 'Staff Occidente',
-            emailEmblem: 'snowflake',  // 'snowflake' | 'star' | 'none'
-            emailSubject: '❄ {{PrimerNombre}}, tenemos una postal especial para ti — Staff Occidente',
+            emailCc: '',
+            emailEmblem: 'none',       // 'none' | 'snowflake' | 'star' (sin 🎄)
+            emailSubject: '{{PrimerNombre}}, tenemos una postal especial para ti — Staff Occidente',
 
             isOpen: false,
             isUrlGiftMode: false,
@@ -2452,6 +1457,7 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
             syncVal('inputInsideDate', appState.insideDate);
             syncVal('inputGithubPagesUrl', appState.githubPagesUrl);
             syncVal('inputSenderName', appState.senderName);
+            syncVal('inputEmailCc', appState.emailCc);
             syncVal('inputEmailSubject', appState.emailSubject);
             syncVal('inputCsvRaw', document.getElementById('inputCsvRaw').value);
 
@@ -2477,16 +1483,20 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
         }
 
         // =====================================================================
-        // POSTAL HTML GMAIL 100% ASCII SAFE (0% ) + GOOGLE APPS SCRIPT
+        // POSTAL HTML GMAIL 100% ASCII SAFE (SIN 🎄) + GOOGLE APPS SCRIPT
         // =====================================================================
+        function stripTreeEmoji(str) {
+            return String(str || '').replace(/🎄/g, '').replace(/\s{2,}/g, ' ').trim();
+        }
+
         function buildGmailTableHtml(rec) {
-            // Todo texto no-ASCII pasa por encodeHtmlEntitiesAscii() -> puro 7-bit ASCII con entidades &#...;
+            // Limpia cualquier 🎄 residual y convierte todo texto no-ASCII a entidades &#...;
             const giftLink = escapeHtml(buildGiftUrlForRecipient(rec));
-            const firstNameAscii = encodeHtmlEntitiesAscii(getShortDisplayName(rec.name));
-            const headerAscii = encodeHtmlEntitiesAscii(applyRecipientTokens(appState.insideHeader, rec));
-            const titleAscii = encodeHtmlEntitiesAscii(applyRecipientTokens(appState.coverTitle, rec));
-            const noteAscii = encodeHtmlEntitiesAscii(applyRecipientTokens(appState.coverNote, rec));
-            const yearAscii = encodeHtmlEntitiesAscii(applyRecipientTokens(appState.coverYear, rec));
+            const firstNameAscii = encodeHtmlEntitiesAscii(stripTreeEmoji(getShortDisplayName(rec.name)));
+            const headerAscii = encodeHtmlEntitiesAscii(stripTreeEmoji(applyRecipientTokens(appState.insideHeader, rec)));
+            const titleAscii = encodeHtmlEntitiesAscii(stripTreeEmoji(applyRecipientTokens(appState.coverTitle, rec)));
+            const noteAscii = encodeHtmlEntitiesAscii(stripTreeEmoji(applyRecipientTokens(appState.coverNote, rec)));
+            const yearAscii = encodeHtmlEntitiesAscii(stripTreeEmoji(applyRecipientTokens(appState.coverYear, rec)));
 
             let cardBg = '#fcfaf5';
             let textColor = '#1c1917';
@@ -2513,9 +1523,9 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
                 btnText = '#1c1917';
             }
 
-            // Medallón circular invernal en tabla HTML pura (Copo de Nieve &#10052; o Estrella &#10022; en BMP, jamás suplementarios rotos)
+            // Por defecto va limpio ("none") sin ningún ícono ni emoji en la postal ni en el botón
             let emblemBlock = '';
-            let btnPrefixEntity = '&#10052; ';
+            let btnPrefixEntity = '';
             if (appState.emailEmblem === 'snowflake') {
                 emblemBlock = `
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto 14px auto;">
@@ -2536,8 +1546,6 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
                     </tr>
                 </table>`;
                 btnPrefixEntity = '&#10022; ';
-            } else {
-                btnPrefixEntity = '';
             }
 
             return [
@@ -2568,9 +1576,10 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
             }
 
             appState.githubPagesUrl = (urlInput ? urlInput.value : '').trim();
-            appState.senderName = (document.getElementById('inputSenderName')?.value || 'Staff Occidente').trim() || 'Staff Occidente';
-            appState.emailEmblem = document.getElementById('inputEmailEmblem')?.value || 'snowflake';
-            appState.emailSubject = document.getElementById('inputEmailSubject')?.value || '';
+            appState.senderName = stripTreeEmoji((document.getElementById('inputSenderName')?.value || 'Staff Occidente').trim()) || 'Staff Occidente';
+            appState.emailCc = (document.getElementById('inputEmailCc')?.value || '').trim();
+            appState.emailEmblem = document.getElementById('inputEmailEmblem')?.value || 'none';
+            appState.emailSubject = stripTreeEmoji(document.getElementById('inputEmailSubject')?.value || '');
 
             const warnEl = document.getElementById('githubUrlWarning');
             if (warnEl) {
@@ -2584,53 +1593,63 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
                 linkBtnLabel.textContent = `Copiar Enlace 3D de ${getShortDisplayName(curRec.name)}`;
             }
 
+            const senderEscaped = toJsAsciiEscapes(appState.senderName);
+            const ccEscaped = toJsAsciiEscapes(appState.emailCc);
             const validList = appState.recipients.filter(r => r.validEmail);
+
             const entriesCode = validList.map(rec => {
-                const subjectResolved = applyRecipientTokens(appState.emailSubject, rec);
-                const plainFallback = `${computeSalutation(rec)}\n\nAbre tu postal interactiva 3D en: ${buildGiftUrlForRecipient(rec)}`;
+                const subjectResolved = stripTreeEmoji(applyRecipientTokens(appState.emailSubject, rec));
                 const htmlPureAscii = buildGmailTableHtml(rec);
                 return `  {\n` +
                     `    nombre: "${toJsAsciiEscapes(rec.name)}",\n` +
-                    `    correo: "${toJsAsciiEscapes(rec.email)}",\n` +
+                    `    destinatarioPrincipal: "${toJsAsciiEscapes(rec.email)}",\n` +
+                    `    cc: "${ccEscaped}",\n` +
                     `    asunto: "${toJsAsciiEscapes(subjectResolved)}",\n` +
-                    `    textoPlano: "${toJsAsciiEscapes(plainFallback)}",\n` +
                     `    htmlBody: "${toJsAsciiEscapes(htmlPureAscii)}"\n` +
                     `  }`;
             }).join(',\n');
 
             const script = [
                 `/**`,
-                ` * POSTALES INTERACTIVAS 3D - STAFF OCCIDENTE (100% ASCII SAFE - SIN CARACTERES ROTOS)`,
+                ` * POSTALES INTERACTIVAS 3D - STAFF OCCIDENTE`,
                 ` * Destinatarios CSV integrados: ${validList.length}`,
-                ` * Remitente configurado: ${toJsAsciiEscapes(appState.senderName)}`,
+                ` * Remitente: "${senderEscaped}" | Sin emojis rotos`,
                 ` * Instrucciones: Pega este codigo en https://script.google.com`,
-                ` * 1) Ejecuta crearBorradoresEnGmail() para revisarlos en tu carpeta Borradores.`,
-                ` * 2) O ejecuta enviarCorreosATodos() para enviarlos directamente.`,
+                ` * Ejecuta enviarCorreosATodos() para enviar con el remitente "${senderEscaped}".`,
                 ` */`,
-                `const REMITENTE_NOMBRE = "${toJsAsciiEscapes(appState.senderName)}";`,
-                ``,
-                `const DESTINATARIOS_OCCIDENTE = [`,
+                `const REGISTROS_OCCIDENTE = [`,
                 entriesCode,
                 `];`,
                 ``,
-                `function crearBorradoresEnGmail() {`,
-                `  DESTINATARIOS_OCCIDENTE.forEach(function(d) {`,
-                `    GmailApp.createDraft(d.correo, d.asunto, d.textoPlano, {`,
-                `      htmlBody: d.htmlBody,`,
-                `      name: REMITENTE_NOMBRE`,
+                `function enviarCorreosATodos() {`,
+                `  REGISTROS_OCCIDENTE.forEach(function(registro) {`,
+                `    const asunto = registro.asunto;`,
+                `    const htmlBody = registro.htmlBody;`,
+                `    const ccFinal = registro.cc || "";`,
+                ``,
+                `    // Envio del correo via GmailApp`,
+                `    GmailApp.sendEmail(registro.destinatarioPrincipal, asunto, "", {`,
+                `      htmlBody: htmlBody,`,
+                `      cc: ccFinal,`,
+                `      name: "${senderEscaped}"`,
                 `    });`,
                 `  });`,
-                `  Logger.log("Borradores creados con exito: " + DESTINATARIOS_OCCIDENTE.length);`,
+                `  Logger.log("Postales enviadas con exito: " + REGISTROS_OCCIDENTE.length);`,
                 `}`,
                 ``,
-                `function enviarCorreosATodos() {`,
-                `  DESTINATARIOS_OCCIDENTE.forEach(function(d) {`,
-                `    GmailApp.sendEmail(d.correo, d.asunto, d.textoPlano, {`,
-                `      htmlBody: d.htmlBody,`,
-                `      name: REMITENTE_NOMBRE`,
+                `function crearBorradoresEnGmail() {`,
+                `  REGISTROS_OCCIDENTE.forEach(function(registro) {`,
+                `    const asunto = registro.asunto;`,
+                `    const htmlBody = registro.htmlBody;`,
+                `    const ccFinal = registro.cc || "";`,
+                ``,
+                `    GmailApp.createDraft(registro.destinatarioPrincipal, asunto, "", {`,
+                `      htmlBody: htmlBody,`,
+                `      cc: ccFinal,`,
+                `      name: "${senderEscaped}"`,
                 `    });`,
                 `  });`,
-                `  Logger.log("Postales enviadas con exito: " + DESTINATARIOS_OCCIDENTE.length);`,
+                `  Logger.log("Borradores creados con exito: " + REGISTROS_OCCIDENTE.length);`,
                 `}`
             ].join('\n');
 
@@ -2822,5 +1841,5 @@ Alex Rivera, alex.rivera@ejemplo.com, N`;
             }
         };
     </script>
-
-</body></html>
+</body>
+</html>
